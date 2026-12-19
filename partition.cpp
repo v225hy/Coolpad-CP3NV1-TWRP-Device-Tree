@@ -1265,6 +1265,11 @@ void TWPartition::Setup_Data_Media() {
 	Symlink_Path = Storage_Path;
 	if (Mount_Point == "/data") {
 		Is_Settings_Storage = true;
+#ifdef TW_INTERNAL_STORAGE_PATH
+		Storage_Path = EXPAND(TW_INTERNAL_STORAGE_PATH);
+		Symlink_Path = Storage_Path;
+		DataManager::SetValue(TW_INTERNAL_PATH, EXPAND(TW_INTERNAL_STORAGE_PATH));
+#endif
 		if (strcmp(EXPAND(TW_EXTERNAL_STORAGE_PATH), "/sdcard") == 0) {
 			Make_Dir("/emmc", false);
 			Symlink_Mount_Point = "/emmc";
@@ -1644,7 +1649,7 @@ bool TWPartition::Mount(bool Display_Error) {
 			Current_File_System = "tntfs";
 	}
 
-	if (Mount_Read_Only)
+	if (Mount_Read_Only || Current_File_System == "erofs")
 		flags |= MS_RDONLY;
 
 	if (Fstab_File_System == "yaffs2") {
@@ -1692,9 +1697,22 @@ bool TWPartition::Mount(bool Display_Error) {
 	if (Current_File_System == "exfat" && TWFunc::Path_Exists("/sys/module/texfat"))
 		mount_fs = "texfat";
 
-	if (!exfat_mounted &&
-		mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, Mount_Options.c_str()) != 0 &&
-		mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, NULL) != 0) {
+	int mount_ret = 0;
+	int mount_errno = 0;
+	if (!exfat_mounted) {
+		mount_ret = mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, Mount_Options.c_str());
+		mount_errno = errno;
+		if (mount_ret != 0) {
+			LOGINFO("Mount: retrying %s <- %s (%s) without options, first errno %d (%s)\n",
+				Mount_Point.c_str(), Actual_Block_Device.c_str(), mount_fs.c_str(), mount_errno, strerror(mount_errno));
+			mount_ret = mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, NULL);
+			mount_errno = errno;
+		}
+	}
+	if (!exfat_mounted && mount_ret != 0) {
+		LOGINFO("Mount: failed %s <- %s (%s) flags=0x%x opts='%s' uid=%d errno=%d (%s)\n",
+			Mount_Point.c_str(), Actual_Block_Device.c_str(), mount_fs.c_str(), flags, Mount_Options.c_str(), getuid(), mount_errno, strerror(mount_errno));
+		errno = mount_errno;
 #ifdef TW_NO_EXFAT_FUSE
 		if (Current_File_System == "exfat") {
 			LOGINFO("Mounting exfat failed, trying vfat...\n");
@@ -1726,6 +1744,20 @@ bool TWPartition::Mount(bool Display_Error) {
 		if (!Bind_Mount(false))
 			return false;
 	}
+#ifdef TW_INCLUDE_FBE
+	if (Mount_Point == "/data" && !(flags & MS_RDONLY) &&
+			TWFunc::Path_Exists("/data/unencrypted/key/version")) {
+		static bool reloading_fbe_keys = false;
+
+		if (!reloading_fbe_keys) {
+			reloading_fbe_keys = true;
+			LOGINFO("Reloading FBE keys after mounting /data\n");
+			if (!android::keystore::Decrypt_DE())
+				LOGINFO("Unable to reload FBE keys after mounting /data\n");
+			reloading_fbe_keys = false;
+		}
+	}
+#endif
 	return true;
 }
 

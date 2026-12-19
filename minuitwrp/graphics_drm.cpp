@@ -105,6 +105,7 @@ static int fb_prop_id;
 static struct Crtc crtc_res;
 static struct Connector conn_res;
 static struct Plane plane_res[NUM_PLANES];
+static int main_monitor_crtc_index = -1;
 static uint32_t number_of_lms = DEFAULT_NUM_LMS;
 
 #define find_prop_id(_res, type, Type, obj_id, prop_name, prop_id)    \
@@ -129,6 +130,24 @@ static uint32_t number_of_lms = DEFAULT_NUM_LMS;
   find_prop_id(res, type, Type, id, id_name, prop_id); \
   if (prop_id)                                         \
     drmModeAtomicAddProperty(atomic_req, id, prop_id, id_val);
+
+#ifdef TW_DRM_LEGACY_MODESET
+static int drm_set_crtc_fb(uint32_t fb_id) {
+  uint32_t connector_id = main_monitor_connector->connector_id;
+  uint32_t *connectors = fb_id ? &connector_id : nullptr;
+  int connector_count = fb_id ? 1 : 0;
+  drmModeModeInfo *mode = fb_id ? &main_monitor_crtc->mode : nullptr;
+
+  int ret = drmModeSetCrtc(drm_fd, main_monitor_crtc->crtc_id, fb_id, 0, 0,
+                           connectors, connector_count, mode);
+  if (ret) {
+    printf("drmModeSetCrtc fb=%u failed ret=%d errno=%d\n", fb_id, ret, errno);
+  } else {
+    printf("drmModeSetCrtc fb=%u succeeded\n", fb_id);
+  }
+  return ret;
+}
+#endif
 
 /**
  * enum sde_rm_topology_name - HW resource use case in use by connector
@@ -364,6 +383,13 @@ static void drm_blank(minui_backend* backend __unused, bool blank) {
 
   if (blank == current_blank_state)
     return;
+
+#ifdef TW_DRM_LEGACY_MODESET
+  ret = drm_set_crtc_fb(blank ? 0 : drm_surfaces[current_buffer]->fb_id);
+  if (!ret)
+    current_blank_state = blank;
+  return;
+#endif
 
   drmModeAtomicReqPtr atomic_req = drmModeAtomicAlloc();
   if (!atomic_req) {
@@ -671,6 +697,11 @@ static void disable_non_main_crtcs(int fd,
 static void update_plane_fb() {
   uint32_t i, prop_id;
 
+#ifdef TW_DRM_LEGACY_MODESET
+  drm_set_crtc_fb(drm_surfaces[current_buffer]->fb_id);
+  return;
+#endif
+
   /* Set atomic req */
   drmModeAtomicReqPtr atomic_req = drmModeAtomicAlloc();
   if (!atomic_req) {
@@ -760,6 +791,13 @@ static GRSurface* drm_init(minui_backend* backend __unused) {
     drmModeFreeResources(res);
     close(drm_fd);
     return nullptr;
+  }
+
+  for (int i = 0; i < res->count_crtcs; i++) {
+    if (res->crtcs[i] == main_monitor_crtc->crtc_id) {
+      main_monitor_crtc_index = i;
+      break;
+    }
   }
 
   disable_non_main_crtcs(drm_fd, res, main_monitor_crtc);
@@ -860,11 +898,33 @@ static GRSurface* drm_init(minui_backend* backend __unused) {
     }
   }
 
+#ifdef TW_DRM_LEGACY_MODESET
+  printf("Using legacy drm modeset\n");
+  number_of_lms = 1;
+#endif
+
   /* Set plane resources */
-  for(uint32_t i = 0; i < number_of_lms; ++i) {
-    plane_res[i].plane = drmModeGetPlane(drm_fd, plane_options->planes[i]);
-    if (!plane_res[i].plane)
-      return NULL;
+  uint32_t selected_planes = 0;
+  for(uint32_t i = 0; i < plane_options->count_planes && selected_planes < number_of_lms; ++i) {
+    drmModePlane *plane = drmModeGetPlane(drm_fd, plane_options->planes[i]);
+    if (!plane)
+      continue;
+
+    if (main_monitor_crtc_index >= 0 &&
+        !(plane->possible_crtcs & (1u << main_monitor_crtc_index))) {
+      drmModeFreePlane(plane);
+      continue;
+    }
+
+    plane_res[selected_planes].plane = plane;
+    selected_planes++;
+  }
+
+  if (selected_planes < number_of_lms) {
+    printf("not enough usable drm planes: selected=%u needed=%u\n",
+           selected_planes, number_of_lms);
+    drmModeFreePlaneResources(plane_options);
+    return NULL;
   }
 
   for (uint32_t i = 0; i < number_of_lms; ++i) {
@@ -912,7 +972,8 @@ static GRSurface* drm_flip(minui_backend* backend __unused) {
 
 static void drm_exit(minui_backend* backend __unused) {
     drm_blank(nullptr, true);
-    drmModeDestroyPropertyBlob(drm_fd, crtc_res.mode_blob_id);
+    if (crtc_res.mode_blob_id)
+      drmModeDestroyPropertyBlob(drm_fd, crtc_res.mode_blob_id);
     drm_destroy_surface(drm_surfaces[0]);
     drm_destroy_surface(drm_surfaces[1]);
     close(drm_fd);

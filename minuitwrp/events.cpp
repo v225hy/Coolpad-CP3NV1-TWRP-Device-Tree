@@ -18,11 +18,14 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <pthread.h>
 #include <sys/poll.h>
+#include <sys/ioctl.h>
 #include <limits.h>
 #include <linux/input.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -147,6 +150,155 @@ int write_to_file(const std::string& fn, const std::string& line) {
 
 #ifndef TW_NO_HAPTICS
 #ifndef TW_HAPTICS_TSPDRV
+#ifdef USE_SC27XX_INPUT_HAPTICS
+#define SC27XX_HAPTIC_NAME "sc27xx:vibrator"
+
+static pthread_mutex_t sc27xx_vibrate_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t sc27xx_vibrate_cond = PTHREAD_COND_INITIALIZER;
+static pthread_t sc27xx_vibrate_thread;
+static bool sc27xx_vibrate_thread_started = false;
+static int sc27xx_vibrate_fd = -1;
+static int sc27xx_pending_timeout_ms = 0;
+
+static void sc27xx_close_vibrator_locked()
+{
+    if (sc27xx_vibrate_fd >= 0)
+        close(sc27xx_vibrate_fd);
+    sc27xx_vibrate_fd = -1;
+}
+
+static int sc27xx_open_vibrator_locked()
+{
+    if (sc27xx_vibrate_fd >= 0)
+        return sc27xx_vibrate_fd;
+
+    DIR* dir = opendir("/dev/input");
+    if (!dir)
+        return -1;
+
+    struct dirent* de;
+    while ((de = readdir(dir)) != NULL) {
+        if (strncmp(de->d_name, "event", 5) != 0)
+            continue;
+
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "/dev/input/%s", de->d_name);
+        int fd = open(path, O_RDWR | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+
+        char name[80] = { 0 };
+        if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) >= 0 && strcmp(name, SC27XX_HAPTIC_NAME) == 0) {
+            sc27xx_vibrate_fd = fd;
+            closedir(dir);
+            return sc27xx_vibrate_fd;
+        }
+        close(fd);
+    }
+
+    closedir(dir);
+    return -1;
+}
+
+static void sc27xx_play_vibrator(int timeout_ms)
+{
+    pthread_mutex_lock(&sc27xx_vibrate_lock);
+
+    int fd = sc27xx_open_vibrator_locked();
+    if (fd < 0) {
+        pthread_mutex_unlock(&sc27xx_vibrate_lock);
+        return;
+    }
+
+    struct ff_effect effect;
+    memset(&effect, 0, sizeof(effect));
+    effect.type = FF_RUMBLE;
+    effect.id = -1;
+    effect.u.rumble.strong_magnitude = 0xffff;
+    effect.u.rumble.weak_magnitude = 0xffff;
+    effect.replay.length = timeout_ms;
+
+    if (ioctl(fd, EVIOCSFF, &effect) < 0) {
+        sc27xx_close_vibrator_locked();
+        pthread_mutex_unlock(&sc27xx_vibrate_lock);
+        return;
+    }
+
+    struct input_event play;
+    memset(&play, 0, sizeof(play));
+    play.type = EV_FF;
+    play.code = effect.id;
+    play.value = 1;
+    if (write(fd, &play, sizeof(play)) != static_cast<ssize_t>(sizeof(play))) {
+        sc27xx_close_vibrator_locked();
+        pthread_mutex_unlock(&sc27xx_vibrate_lock);
+        return;
+    }
+
+    pthread_mutex_unlock(&sc27xx_vibrate_lock);
+
+    usleep(timeout_ms * 1000);
+
+    pthread_mutex_lock(&sc27xx_vibrate_lock);
+    if (sc27xx_vibrate_fd >= 0) {
+        memset(&play, 0, sizeof(play));
+        play.type = EV_FF;
+        play.code = effect.id;
+        play.value = 0;
+        write(sc27xx_vibrate_fd, &play, sizeof(play));
+        ioctl(sc27xx_vibrate_fd, EVIOCRMFF, effect.id);
+    }
+    pthread_mutex_unlock(&sc27xx_vibrate_lock);
+}
+
+static void* sc27xx_vibrate_worker(void*)
+{
+    for (;;) {
+        pthread_mutex_lock(&sc27xx_vibrate_lock);
+        while (sc27xx_pending_timeout_ms <= 0)
+            pthread_cond_wait(&sc27xx_vibrate_cond, &sc27xx_vibrate_lock);
+
+        int timeout_ms = sc27xx_pending_timeout_ms;
+        sc27xx_pending_timeout_ms = 0;
+        pthread_mutex_unlock(&sc27xx_vibrate_lock);
+
+        sc27xx_play_vibrator(timeout_ms);
+    }
+
+    return NULL;
+}
+
+static int sc27xx_start_vibrate_worker_locked()
+{
+    if (sc27xx_vibrate_thread_started)
+        return 0;
+
+    if (pthread_create(&sc27xx_vibrate_thread, NULL, sc27xx_vibrate_worker, NULL) != 0)
+        return -1;
+
+    pthread_detach(sc27xx_vibrate_thread);
+    sc27xx_vibrate_thread_started = true;
+    return 0;
+}
+
+static int sc27xx_input_vibrate(int timeout_ms)
+{
+    if (timeout_ms <= 0)
+        return -1;
+
+    pthread_mutex_lock(&sc27xx_vibrate_lock);
+    if (sc27xx_start_vibrate_worker_locked() != 0) {
+        pthread_mutex_unlock(&sc27xx_vibrate_lock);
+        return -1;
+    }
+
+    sc27xx_pending_timeout_ms = timeout_ms;
+    pthread_cond_signal(&sc27xx_vibrate_cond);
+    pthread_mutex_unlock(&sc27xx_vibrate_lock);
+    return 0;
+}
+#endif
+
 int vibrate(int timeout_ms)
 {
     if (timeout_ms > 10000) timeout_ms = 1000;
@@ -181,6 +333,8 @@ int vibrate(int timeout_ms)
     if (std::ifstream(VIBRATOR_TIMEOUT_FILE).good()) {
         write_to_file(VIBRATOR_TIMEOUT_FILE, tout);
     }
+#elif defined(USE_SC27XX_INPUT_HAPTICS)
+    sc27xx_input_vibrate(timeout_ms);
 #else
     if (std::ifstream(LEDS_HAPTICS_ACTIVATE_FILE).good()) {
         write_to_file(LEDS_HAPTICS_DURATION_FILE, tout);

@@ -1987,11 +1987,10 @@ void TWPartitionManager::Post_Decrypt(const string& Block_Device) {
 			LOGERR("Unable to mount /data after decryption");
 		}
 
-		if (dat->Has_Data_Media && TWFunc::Path_Exists("/data/media/0")) {
-			dat->Storage_Path = "/data/media/0";
-		} else {
+		if (dat->Has_Data_Media)
+			dat->Storage_Path = EXPAND(TW_INTERNAL_STORAGE_PATH);
+		else
 			dat->Storage_Path = "/data/media";
-		}
 		dat->Symlink_Path = dat->Storage_Path;
 		DataManager::SetValue("tw_storage_path", dat->Symlink_Path);
 		DataManager::SetValue("tw_settings_path", TW_STORAGE_PATH);
@@ -3654,6 +3653,7 @@ void TWPartitionManager::Setup_Super_Partition() {
 	superPartition->Is_Present = true;
 	superPartition->Is_SubPartition = false;
 	superPartition->Setup_Image();
+	superPartition->Update_Size(true);
 	Add_Partition(superPartition);
 	PartitionManager.Output_Partition(superPartition);
 }
@@ -3754,7 +3754,7 @@ bool TWPartitionManager::Unmap_Super_Devices() {
 			iter = Partitions.erase(iter);
 			delete part;
 			if (!destroyed) {
-				return false;
+				LOGERR("Unable to unmap %s\n", blk_device_partition.c_str());
 			}
 		} else {
 			++iter;

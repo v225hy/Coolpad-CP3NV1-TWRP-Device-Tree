@@ -17,6 +17,14 @@ func globalFlags(ctx android.BaseContext) []string {
 		cflags = append(cflags, "-DHAS_DRM")
 	}
 
+	if getMakeVars(ctx, "TW_DRM_LEGACY_MODESET") == "true" {
+		cflags = append(cflags, "-DTW_DRM_LEGACY_MODESET")
+	}
+
+	if getMakeVars(ctx, "TW_SUPPORT_SC27XX_INPUT_HAPTICS") == "true" {
+		cflags = append(cflags, "-DUSE_SC27XX_INPUT_HAPTICS")
+	}
+
 	var pixelFormat = strings.Replace(getMakeVars(ctx, "TARGET_RECOVERY_FORCE_PIXEL_FORMAT"), "\"", "", -1)
 
 	switch pixelFormat {
