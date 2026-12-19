@@ -8,7 +8,7 @@ the stock Android 13 `vendor_boot` image. Use the `twrp-12.1` source branch.
 ```bash
 repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
 repo sync -c -j$(nproc)
-git clone https://github.com/v225hy/Coolpad-DaGuan3-TWRP-Device-Tree device/coolpad/cp3nv1
+git clone https://github.com/v225hy/Coolpad-CP3NV1-TWRP-Device-Tree device/coolpad/cp3nv1
 
 source build/envsetup.sh
 lunch twrp_cp3nv1-eng
@@ -21,6 +21,10 @@ ramdisk). Flash only `vendor_boot`; keep the stock `boot.img` in place.
 `recoveryimage` and `bootimage` are mapped to `vendorbootimage` in
 `BoardConfig.mk`, so workflows that build either of those goals produce
 `vendor_boot.img` as well.
+
+The device tree works in both `device/coolpad/cp3nv1` and
+`device/Coolpad/cp3nv1` (used by workflows that derive the directory from
+`PRODUCT_BRAND`). Select `vendorboot` in Actions to publish `vendor_boot.img`.
 
 A full `repo sync` of the minimal manifest is expected (`prebuilts/misc`
 provides `commons-cli-1.2` and the robolectric runtimes used by the build).

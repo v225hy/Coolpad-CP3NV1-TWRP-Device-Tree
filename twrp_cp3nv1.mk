@@ -11,7 +11,8 @@ $(call inherit-product-if-exists, $(SRC_TARGET_DIR)/product/gsi_keys.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 $(call inherit-product-if-exists, vendor/twrp/config/common.mk)
 
-$(call inherit-product, device/coolpad/cp3nv1/device.mk)
+# The product importer sets LOCAL_PATH to this makefile's actual directory.
+$(call inherit-product, $(LOCAL_PATH)/device.mk)
 
 PRODUCT_DEVICE := cp3nv1
 PRODUCT_NAME := twrp_cp3nv1

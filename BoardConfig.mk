@@ -5,7 +5,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-DEVICE_PATH := device/coolpad/cp3nv1
+# The build system resolves this from the selected BoardConfig.mk.
+DEVICE_PATH := $(TARGET_DEVICE_DIR)
 
 # Apply the Unisoc source overlay automatically so a clean twrp-12.1 checkout
 # builds without running any script by hand. The script is idempotent and
