@@ -95,8 +95,8 @@ while IFS= read -r rel || [ -n "$rel" ]; do
 
     if [ ! -f "$backup" ]; then
         if cmp -s "$target" "$patched"; then
-            echo "Refusing to create a backup from an already patched file: $rel" >&2
-            exit 1
+            printf 'already patched  %s\n' "$rel"
+            continue
         fi
         mkdir -p "$(dirname -- "$backup")"
         cp -p "$target" "$backup"

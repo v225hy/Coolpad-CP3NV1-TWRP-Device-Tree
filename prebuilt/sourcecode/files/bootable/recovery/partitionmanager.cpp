@@ -3653,6 +3653,7 @@ void TWPartitionManager::Setup_Super_Partition() {
 	superPartition->Is_Present = true;
 	superPartition->Is_SubPartition = false;
 	superPartition->Setup_Image();
+	superPartition->Update_Size(true);
 	Add_Partition(superPartition);
 	PartitionManager.Output_Partition(superPartition);
 }
@@ -3753,7 +3754,7 @@ bool TWPartitionManager::Unmap_Super_Devices() {
 			iter = Partitions.erase(iter);
 			delete part;
 			if (!destroyed) {
-				return false;
+				LOGERR("Unable to unmap %s\n", blk_device_partition.c_str());
 			}
 		} else {
 			++iter;

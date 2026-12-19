@@ -99,9 +99,11 @@ std::string FastbootDevice::GetCurrentSlot() {
     if (!active_slot_.empty()) {
         return active_slot_;
     }
-    // Non-A/B devices must not have boot control HALs.
+    // Non-A/B devices must not have boot control HALs. Recovery images without a
+    // boot_control HAL (e.g. Unisoc recovery) still know the booted slot from
+    // the kernel command line, so fall back to ro.boot.slot_suffix.
     if (!boot_control_hal_) {
-        return "";
+        return android::base::GetProperty("ro.boot.slot_suffix", "");
     }
     std::string suffix;
     auto cb = [&suffix](hidl_string s) { suffix = s; };

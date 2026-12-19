@@ -7,6 +7,18 @@
 
 DEVICE_PATH := device/coolpad/cp3nv1
 
+# Apply the Unisoc source overlay automatically so a clean twrp-12.1 checkout
+# builds without running any script by hand. The script is idempotent and
+# stores original files under prebuilt/sourcecode/original (git-ignored).
+CP3NV1_OVERLAY_SCRIPT := $(DEVICE_PATH)/prebuilt/sourcecode/patch.sh
+ifeq ($(wildcard $(CP3NV1_OVERLAY_SCRIPT)),)
+$(error Missing cp3nv1 source overlay script: $(CP3NV1_OVERLAY_SCRIPT))
+endif
+CP3NV1_OVERLAY_STATUS := $(shell sh $(CP3NV1_OVERLAY_SCRIPT) >/dev/null 2>&1; echo $$?)
+ifneq ($(CP3NV1_OVERLAY_STATUS),0)
+$(error Failed to apply $(CP3NV1_OVERLAY_SCRIPT). Run "sh $(CP3NV1_OVERLAY_SCRIPT)" from the source root to see the error.)
+endif
+
 # Generated from Android 13 stock properties.
 # Use this tree with the twrp-12.1 source branch.
 ALLOW_MISSING_DEPENDENCIES := true
@@ -173,3 +185,10 @@ BOARD_BOOTCTRL_HEADER_VERSION := 0
 TARGET_BOOTCTRL_DISABLE := true
 TARGET_BOARD_PLATFORM_NO_BOOTCTRL := true
 TW_NO_FASTBOOT_BOOT := true
+
+# This device has no standalone recovery partition; recovery is packed into
+# vendor_boot.img. Standard TWRP workflows usually build recoveryimage or
+# bootimage, so map those goals to vendorbootimage as well.
+.PHONY: recoveryimage bootimage
+recoveryimage: vendorbootimage
+bootimage: vendorbootimage
