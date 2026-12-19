@@ -8,8 +8,16 @@ on early-init
 # recovery crashes before the UI starts. Stock init.recovery.common.rc creates
 # the g1 gadget and mounts FunctionFS in its "on init" actions, so here we only
 # select the adb configuration and start adbd before recovery is launched.
-on late-init
+# TWRP sets ro.twrp.fastbootd to 0 for recovery and 1 for fastbootd mode.
+# Only bring up adb for recovery so fastbootd mode is not overridden.
+on property:ro.twrp.fastbootd=0
     write /config/usb_gadget/g1/idVendor 0x18D1
     setprop sys.usb.configfs 1
     setprop sys.usb.config adb
     start adbd
+
+# The chipone touch driver defers its firmware/init work by ~15s after probe,
+# which is later than the TWRP UI on fast boots. Writing 0 to ts_suspend runs
+# its resume path immediately so touch works as soon as the UI appears.
+on boot
+    write /sys/bus/spi/devices/spi1.0/ts_suspend 0

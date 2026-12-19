@@ -25,3 +25,4 @@ automatically. For a local build, compile the C helper against static
 `recovery` permissive.
 This device uses the SC27XX input vibrator overlay.
 This platform also includes the UMS9620/UMS9230 legacy DRM modeset overlay.
+init.custom.rc writes 0 to /sys/bus/spi/devices/spi1.0/ts_suspend on boot so the chipone touch driver starts before the UI instead of waiting for its 15s delayed firmware work. TWRP also mounts erofs partitions read-only.

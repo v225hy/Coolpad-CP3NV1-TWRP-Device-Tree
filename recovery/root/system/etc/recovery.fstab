@@ -25,7 +25,6 @@
 /dev/block/by-name/logo /logo emmc defaults defaults
 /dev/block/by-name/fbootlogo /fbootlogo emmc defaults defaults
 system /system erofs ro wait,logical,first_stage_mount,slotselect
-system /system ext4 ro,barrier=1 wait,logical,first_stage_mount,slotselect
 system_ext /system_ext erofs ro wait,logical,first_stage_mount,slotselect
 vendor /vendor erofs ro wait,logical,first_stage_mount,slotselect
 odm /odm erofs ro wait,logical,first_stage_mount,slotselect
