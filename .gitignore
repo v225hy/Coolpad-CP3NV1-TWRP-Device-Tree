@@ -1,0 +1,4 @@
+# Local overlay backups created by prebuilt/sourcecode/patch.sh
+prebuilt/sourcecode/original/
+*.tmp
+__pycache__/

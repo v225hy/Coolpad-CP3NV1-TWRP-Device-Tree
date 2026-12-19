@@ -1,0 +1,15 @@
+# Keep recovery permissive after the stock policy is patched at build time.
+# This is an init rc write, not a shell command. It only affects this recovery
+# boot and does not modify the normal Android boot/vendor_boot command line.
+on early-init
+    write /sys/fs/selinux/enforce 0
+
+# Bring up configfs USB adb as early as possible so logs can be pulled even if
+# recovery crashes before the UI starts. Stock init.recovery.common.rc creates
+# the g1 gadget and mounts FunctionFS in its "on init" actions, so here we only
+# select the adb configuration and start adbd before recovery is launched.
+on late-init
+    write /config/usb_gadget/g1/idVendor 0x18D1
+    setprop sys.usb.configfs 1
+    setprop sys.usb.config adb
+    start adbd
