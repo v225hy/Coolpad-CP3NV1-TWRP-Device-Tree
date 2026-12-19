@@ -148,6 +148,12 @@ static std::string buildLegacyKeyName(const std::string& prefix, const std::stri
 // old to support FS_IOC_ADD_ENCRYPTION_KEY and FS_IOC_REMOVE_ENCRYPTION_KEY.
 static bool fscryptKeyring(key_serial_t* device_keyring) {
     *device_keyring = keyctl_search(KEY_SPEC_SESSION_KEYRING, "keyring", "fscrypt", 0);
+    if (*device_keyring == -1 && errno == ENOKEY) {
+        *device_keyring = add_key("keyring", "fscrypt", nullptr, 0, KEY_SPEC_SESSION_KEYRING);
+        if (*device_keyring != -1) {
+            LOG(INFO) << "Created fscrypt session keyring " << *device_keyring;
+        }
+    }
     if (*device_keyring == -1) {
         PLOG(ERROR) << "Unable to find device keyring";
         return false;
@@ -314,7 +320,13 @@ bool installKey(const std::string& mountpoint, const EncryptionOptions& options,
     std::string ref = keyrefstring(policy->key_raw_ref);
     LOG(INFO) << "Installed fscrypt key with ref " << ref << " to " << mountpoint;
 
-    if (!installProvisioningKey(key, ref, arg->key_spec)) return false;
+    if (!installProvisioningKey(key, ref, arg->key_spec)) {
+        if (android::base::GetProperty("ro.bootmode", "") == "recovery") {
+            LOG(WARNING) << "Continuing without fscrypt provisioning key in recovery";
+        } else {
+            return false;
+        }
+    }
     return true;
 }
 
