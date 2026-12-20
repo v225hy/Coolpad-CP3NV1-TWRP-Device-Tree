@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  
+  <remote name="SHRP-Reborn" fetch="https://github.com/SHRP-Reborn" />
+  <remote name="cp3nv1-recovery" fetch="https://github.com/v225hy" />
+  <remote name="cp3nv1-vendor" fetch="https://github.com/v225hy" />
+  <remote name="cp3nv1-core" fetch="https://github.com/v225hy" />
+  <remote name="cp3nv1-vold" fetch="https://github.com/v225hy" />
+
+    <project path="build/make" name="android_build" remote="SHRP-Reborn" revision="android-12.1" groups="pdk">
+        <copyfile src="core/root.mk" dest="Makefile"/>
+        <linkfile src="CleanSpec.mk" dest="build/CleanSpec.mk"/>
+        <linkfile src="buildspec.mk.default" dest="build/buildspec.mk.default"/>
+        <linkfile src="core" dest="build/core"/>
+        <linkfile src="envsetup.sh" dest="build/envsetup.sh"/>
+        <linkfile src="target" dest="build/target"/>
+        <linkfile src="tools" dest="build/tools"/>
+        <linkfile src="shrp" dest="build/shrp" />
+    </project>
+  <project path="bootable/recovery" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-recovery" revision="refs/tags/cp3nv1-shrp-12.1-recovery-v1"/>
+  <project path="vendor/shrp" name="android_vendor_shrp" remote="SHRP-Reborn" revision="android-12.1"/>
+  <project path="vendor/twrp" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-vendor" revision="refs/tags/cp3nv1-shrp-12.1-vendor-twrp-v1"/>
+</manifest>
