@@ -1,5 +1,8 @@
 # Copyright (C) 2007 The Android Open Source Project
 #
+# This file is part of the OrangeFox Recovery Project
+# Copyright (C) 2018-2024 The OrangeFox Recovery Project
+#
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
@@ -67,6 +70,8 @@ LOCAL_SRC_FILES := \
     progresstracking.cpp \
     startupArgs.cpp \
     twrp-functions.cpp \
+    orangefox.cpp \
+    gui/nanosvg.cpp \
     twrpDigestDriver.cpp \
     openrecoveryscript.cpp \
     tarWrite.c \
@@ -79,7 +84,7 @@ else
     LOCAL_CFLAGS += -DTW_EXCLUDE_APEX
 endif
 
-LOCAL_STATIC_LIBRARIES += libavb libtwrpinstall libminadbd_services libinit libsnapshot_nobinder update_metadata-protos librecovery_utils libhealthhalutils
+LOCAL_STATIC_LIBRARIES += libavb libtwrpinstall libzstd libminadbd_services libinit libsnapshot_nobinder update_metadata-protos librecovery_utils libhealthhalutils
 LOCAL_SHARED_LIBRARIES += libfs_mgr libhardware android.hardware.boot@1.0 android.hardware.boot@1.1 android.hardware.boot@1.2 libprotobuf-cpp-lite liblp libutils libhidlbase android.hardware.health@2.0
 LOCAL_C_INCLUDES += \
     system/core/fs_mgr/libfs_avb/include/ \
@@ -91,6 +96,7 @@ LOCAL_C_INCLUDES += \
     system/gsid/include/ \
     system/core/init/ \
     system/extras/ext4_utils/include \
+    $(LOCAL_PATH)/twinstall/include \
     system/vold
 
 ifneq ($(TARGET_RECOVERY_REBOOT_SRC),)
@@ -139,6 +145,8 @@ ifneq ($(wildcard system/core/libsparse/Android.mk),)
 LOCAL_SHARED_LIBRARIES += libsparse
 endif
 
+include $(LOCAL_PATH)/orangefox.mk
+
 ifeq ($(TW_OEM_BUILD),true)
     LOCAL_CFLAGS += -DTW_OEM_BUILD
     BOARD_HAS_NO_REAL_SDCARD := true
@@ -162,17 +170,15 @@ ifeq ($(PRODUCT_USE_DYNAMIC_PARTITIONS),true)
     ifeq ($(TW_EXCLUDE_LPDUMP),)
         TWRP_REQUIRED_MODULES += lpdump lpdumpd.rc
     endif
-    ifeq ($(TW_EXCLUDE_LPTOOLS),)
-        TWRP_REQUIRED_MODULES += lptools
+    ifneq ($(TW_SYSTEM_BUILD_PROP_ADDITIONAL_PATHS),)
+    	LOCAL_CFLAGS += -DTW_SYSTEM_BUILD_PROP_ADDITIONAL_PATHS='"$(TW_SYSTEM_BUILD_PROP_ADDITIONAL_PATHS)"'
     endif
 endif
 
-ifneq ($(TW_SYSTEM_BUILD_PROP_ADDITIONAL_PATHS),)
-    LOCAL_CFLAGS += -DTW_SYSTEM_BUILD_PROP_ADDITIONAL_PATHS='"$(TW_SYSTEM_BUILD_PROP_ADDITIONAL_PATHS)"'
-endif
-
 ifneq ($(BOARD_BOOT_HEADER_VERSION),)
-    LOCAL_CFLAGS += -DBOARD_BOOT_HEADER_VERSION=$(BOARD_BOOT_HEADER_VERSION)
+    LOCAL_CFLAGS += -DBOARD_BOOT_HEADER_VERSION='"$(BOARD_BOOT_HEADER_VERSION)"'
+else
+    LOCAL_CFLAGS += -DBOARD_BOOT_HEADER_VERSION='"0"'
 endif
 
 ifeq ($(BOARD_MOVE_RECOVERY_RESOURCES_TO_VENDOR_BOOT),true)
@@ -186,18 +192,6 @@ endif
 
 ifeq ($(TW_NO_BIND_SYSTEM),true)
     LOCAL_CFLAGS += -DTW_NO_BIND_SYSTEM
-endif
-
-ifeq ($(TW_NO_FLASH_CURRENT_TWRP),true)
-    LOCAL_CFLAGS += -DTW_NO_FLASH_CURRENT_TWRP
-endif
-
-ifeq ($(TW_PREPARE_DATA_MEDIA_EARLY),true)
-    LOCAL_CFLAGS += -DTW_PREPARE_DATA_MEDIA_EARLY
-endif
-
-ifeq ($(TW_ENABLE_FS_COMPRESSION),true)
-    LOCAL_CFLAGS += -DTW_ENABLE_FS_COMPRESSION
 endif
 
 LOCAL_MODULE_PATH := $(TARGET_RECOVERY_ROOT_OUT)/system/bin
@@ -335,6 +329,14 @@ ifneq ($(TW_LOAD_VENDOR_MODULES),)
         LOCAL_CFLAGS += -DTW_LOAD_VENDOR_BOOT_MODULES
     endif
 endif
+ifeq ($(TW_INCLUDE_PYTHON),true)
+    ifeq ($(wildcard external/python3/Android.mk),)
+        $(warning Python3 repo not found! You need to clone the repo.)
+        $(warning Please clone https://github.com/TeamWin/android_external_python3.git into external/python3)
+        $(error Python3 repo not present; exiting)
+    endif
+    TWRP_REQUIRED_MODULES += python3_twrp
+endif
 ifeq ($(TW_INCLUDE_CRYPTO), true)
     LOCAL_CFLAGS += -DTW_INCLUDE_CRYPTO -DUSE_FSCRYPT -Wno-macro-redefined
     LOCAL_SHARED_LIBRARIES += libgpt_twrp
@@ -370,6 +372,11 @@ ifeq ($(TW_INCLUDE_CRYPTO), true)
     endif
     TW_INCLUDE_LIBRESETPROP := true
 endif
+ifeq ($(TW_INCLUDE_ZSTD), true)
+    LOCAL_CFLAGS += -DTW_INCLUDE_ZSTD
+    TWRP_REQUIRED_MODULES += \
+        zstd
+endif
 WITH_CRYPTO_UTILS := \
     $(if $(wildcard system/core/libcrypto_utils/android_pubkey.c),true)
 ifeq ($(TW_USE_MODEL_HARDWARE_ID_FOR_DEVICE_ID), true)
@@ -396,6 +403,9 @@ endif
 ifneq ($(TW_CUSTOM_BATTERY_PATH),)
     TW_USE_LEGACY_BATTERY_SERVICES := true
     LOCAL_CFLAGS += -DTW_CUSTOM_BATTERY_PATH=$(TW_CUSTOM_BATTERY_PATH)
+endif
+ifneq ($(TW_CUSTOM_BATTERY_PATH),)
+	LOCAL_CFLAGS += -DTW_CUSTOM_BATTERY_PATH=$(TW_CUSTOM_BATTERY_PATH)
 endif
 ifneq ($(TW_CUSTOM_CPU_TEMP_PATH),)
 	LOCAL_CFLAGS += -DTW_CUSTOM_CPU_TEMP_PATH=$(TW_CUSTOM_CPU_TEMP_PATH)
@@ -454,7 +464,7 @@ ifneq ($(TARGET_OTA_ASSERT_DEVICE),)
     LOCAL_CFLAGS += -DTARGET_OTA_ASSERT_DEVICE='"$(TARGET_OTA_ASSERT_DEVICE)"'
 endif
 ifneq ($(TW_BACKUP_EXCLUSIONS),)
-	LOCAL_CFLAGS += -DTW_BACKUP_EXCLUSIONS='"$(TW_BACKUP_EXCLUSIONS)"'
+    LOCAL_CFLAGS += -DTW_BACKUP_EXCLUSIONS='"$(TW_BACKUP_EXCLUSIONS)"'
 endif
 ifeq ($(TW_INCLUDE_FASTBOOTD), true)
     LOCAL_CFLAGS += -DTW_INCLUDE_FASTBOOTD
@@ -502,8 +512,6 @@ TWRP_REQUIRED_MODULES += \
     minadbd \
     twrpbu \
     adbd_system_api_recovery \
-    me.twrp.twrpapp.apk \
-    privapp-permissions-twrpapp.xml \
     adbd_system_api_recovery \
     libsync.recovery \
     libandroidicu.recovery \
@@ -581,6 +589,11 @@ endif
 ifneq ($(wildcard external/unzip/Android.mk),)
     TWRP_REQUIRED_MODULES += unzip
 endif
+ifneq ($(wildcard external/bzip2/Android.bp),)
+ifneq ($(TW_EXCLUDE_BZIP2), true)
+    TWRP_REQUIRED_MODULES += bzip2
+endif
+endif
 
 ifneq ($(TW_NO_EXFAT), true)
     TWRP_REQUIRED_MODULES += mkexfatfs fsckexfat
@@ -591,7 +604,7 @@ endif
 ifeq ($(BOARD_HAS_NO_REAL_SDCARD),)
     TWRP_REQUIRED_MODULES += sgdisk
 endif
-ifneq ($(TW_EXCLUDE_ENCRYPTED_BACKUPS),)
+ifneq ($(TW_EXCLUDE_ENCRYPTED_BACKUPS), true)
     TWRP_REQUIRED_MODULES += openaes openaes_license
 endif
 ifeq ($(TW_INCLUDE_FB2PNG), true)
@@ -632,11 +645,9 @@ ifeq ($(TARGET_USERIMAGES_USE_F2FS), true)
         liblz4 \
         libinit
 endif
+
 ifneq ($(TW_LOAD_VENDOR_MODULES),)
     TWRP_REQUIRED_MODULES += libmodprobe
-endif
-ifeq ($(TW_INCLUDE_PYTHON),true)
-    TWRP_REQUIRED_MODULES += python3_twrp
 endif
 
 TWRP_REQUIRED_MODULES += file_contexts_text
@@ -646,6 +657,12 @@ ifeq ($(BOARD_CACHEIMAGE_PARTITION_SIZE),)
 endif
 
 LOCAL_REQUIRED_MODULES += $(TWRP_REQUIRED_MODULES)
+
+#TW_THEME_VERSION := $(shell grep TW_THEME_VERSION bootable/recovery/variables.h | cut -d ' ' -f 3)
+
+LOCAL_POST_INSTALL_CMD += \
+    sed -i "s/{themeversion}/$(TW_THEME_VERSION)/" $(TARGET_RECOVERY_ROOT_OUT)/twres/splash.xml; \
+    sed -i "s/{themeversion}/$(TW_THEME_VERSION)/" $(TARGET_RECOVERY_ROOT_OUT)/twres/ui.xml;
 
 include $(BUILD_EXECUTABLE)
 
@@ -657,7 +674,27 @@ LOCAL_MODULE_TAGS := optional
 LOCAL_REQUIRED_MODULES := file_contexts.bin
 
 LOCAL_POST_INSTALL_CMD := \
-    $(hide) cp -f $(PRODUCT_OUT)/obj/ETC/file_contexts.bin_intermediates/file_contexts.concat.tmp $(TARGET_RECOVERY_ROOT_OUT)/file_contexts
+    $(hide) cp -f $(PRODUCT_OUT)/obj/ETC/file_contexts.bin_intermediates/file_contexts.concat.tmp $(TARGET_RECOVERY_ROOT_OUT)/file_contexts;
+
+# Darth9
+#
+# make sure that the terminfo directory is copied for nano
+ifeq ($(FOX_USE_NANO_EDITOR),1)
+	LOCAL_POST_INSTALL_CMD += \
+	mkdir -p $(TARGET_OUT_ETC)/; \
+	mkdir -p $(TARGET_RECOVERY_ROOT_OUT)/system/etc/; \
+	cp -rf $(TARGET_OUT_ETC)/nano $(TARGET_RECOVERY_ROOT_OUT)/system/etc/; \
+	cp -rf external/libncurses/lib/terminfo $(TARGET_RECOVERY_ROOT_OUT)/system/etc/;
+endif
+
+# deal with "cannot delete non-empty directory: root/vendor" errors
+ifeq ($(OF_MANUAL_ROOT_VENDOR_ERROR_FIX),1)
+LOCAL_POST_INSTALL_CMD += \
+        rm -f $(TARGET_RECOVERY_ROOT_OUT)/../../root/vendor; \
+        mkdir -p $(TARGET_RECOVERY_ROOT_OUT)/../../root/vendor/;
+endif
+#
+# Darth9
 
 include $(BUILD_PHONY_PACKAGE)
 

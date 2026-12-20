@@ -13,6 +13,7 @@ $(call inherit-product-if-exists, vendor/twrp/config/common.mk)
 
 # The product importer sets LOCAL_PATH to this makefile's actual directory.
 $(call inherit-product, $(LOCAL_PATH)/device.mk)
+$(call inherit-product-if-exists, $(LOCAL_PATH)/fox_cp3nv1.mk)
 
 PRODUCT_DEVICE := cp3nv1
 PRODUCT_NAME := twrp_cp3nv1

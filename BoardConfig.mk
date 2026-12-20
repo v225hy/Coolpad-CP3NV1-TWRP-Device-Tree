@@ -21,7 +21,7 @@ $(error Failed to apply $(CP3NV1_OVERLAY_SCRIPT). Run "sh $(CP3NV1_OVERLAY_SCRIP
 endif
 
 # Generated from Android 13 stock properties.
-# Use this tree with the twrp-12.1 source branch.
+# Use this tree with the OrangeFox fox_12.1 source tree (ofrp-12.1 branch).
 ALLOW_MISSING_DEPENDENCIES := true
 BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 

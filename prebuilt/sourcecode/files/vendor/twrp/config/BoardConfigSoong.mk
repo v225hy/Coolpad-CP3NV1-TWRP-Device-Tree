@@ -39,6 +39,7 @@ EXPORT_TO_SOONG := \
 # Documentation here:
 # https://github.com/LineageOS/android_build_soong/commit/8328367c44085b948c003116c0ed74a047237a69
 
+include bootable/recovery/orangefox_soong.mk
 SOONG_CONFIG_NAMESPACES += twrpVarsPlugin
 
 SOONG_CONFIG_twrpVarsPlugin :=
@@ -93,6 +94,7 @@ SOONG_CONFIG_twrpGlobalVars += \
     tw_support_input_aidl_haptics_fqname \
     tw_support_input_aidl_haptics_fix_off \
     tw_use_samsung_haptics \
+    tw_no_haptics \
     tw_brightness_path \
     tw_max_brightness
 
@@ -155,6 +157,7 @@ SOONG_CONFIG_twrpGlobalVars_tw_support_input_aidl_haptics := $(TW_SUPPORT_INPUT_
 SOONG_CONFIG_twrpGlobalVars_tw_support_input_aidl_haptics_fqname := $(subst ",, $(TW_SUPPORT_INPUT_AIDL_HAPTICS_FQNAME))
 SOONG_CONFIG_twrpGlobalVars_tw_support_input_aidl_haptics_fix_off := $(TW_SUPPORT_INPUT_AIDL_HAPTICS_FIX_OFF)
 SOONG_CONFIG_twrpGlobalVars_tw_use_samsung_haptics := $(TW_USE_SAMSUNG_HAPTICS)
+SOONG_CONFIG_twrpGlobalVars_tw_no_haptics := $(TW_NO_HAPTICS)
 SOONG_CONFIG_twrpGlobalVars_tw_brightness_path := $(subst ",, $(TW_BRIGHTNESS_PATH))
 ifneq ($(TW_NO_SCREEN_BLANK),)
   ifeq ($(TW_MAX_BRIGHTNESS),)

@@ -2,6 +2,9 @@
 	Copyright 2013 to 2021 TeamWin
 	This file is part of TWRP/TeamWin Recovery Project.
 
+	Copyright (C) 2018-2025 OrangeFox Recovery Project
+	This file is part of the OrangeFox Recovery Project.
+	
 	TWRP is free software: you can redistribute it and/or modify
 	it under the terms of the GNU General Public License as published by
 	the Free Software Foundation, either version 3 of the License, or
@@ -19,7 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include <sys/mount.h>
 #include <sys/param.h>
 #include <sys/stat.h>
@@ -28,12 +30,13 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <iostream>
 #include <libgen.h>
+#include <pwd.h>
 #include <zlib.h>
 #include <sstream>
 #include <android-base/properties.h>
-#include <android-base/strings.h>
 #include <libsnapshot/snapshot.h>
 
 #include "cutils/properties.h"
@@ -50,7 +53,6 @@
 #include "gui/gui.hpp"
 #include "adbbu/libtwadbbu.hpp"
 #ifdef TW_INCLUDE_CRYPTO
-	// #include "crypto/fde/cryptfs.h"
 	#include "cryptfs.h"
 	#include "Decrypt.h"
 #endif
@@ -58,8 +60,8 @@ extern "C" {
 	#include "mtdutils/mtdutils.h"
 	#include "mtdutils/mounts.h"
 #ifdef USE_EXT4
-	// #include "make_ext4fs.h" TODO need ifdef for android8
-	#include <ext4_utils/make_ext4fs.h>
+  // #include "make_ext4fs.h" TODO need ifdef for android8
+#include <ext4_utils/make_ext4fs.h>
 #endif
 #ifdef TW_INCLUDE_CRYPTO
 	#include "gpt/gpt.h"
@@ -129,6 +131,7 @@ enum TW_FSTAB_FLAGS {
 	TWFLAG_ANDSEC,
 	TWFLAG_BACKUP,
 	TWFLAG_BACKUPNAME,
+	TWFLAG_ADVBACKUP,
 	TWFLAG_BLOCKSIZE,
 	TWFLAG_CANBEWIPED,
 	TWFLAG_CANENCRYPTBACKUP,
@@ -178,6 +181,7 @@ enum TW_FSTAB_FLAGS {
 const struct flag_list tw_flags[] = {
 	{ "andsec",                 TWFLAG_ANDSEC },
 	{ "backup",                 TWFLAG_BACKUP },
+	{ "advbackup",              TWFLAG_ADVBACKUP },
 	{ "backupname=",            TWFLAG_BACKUPNAME },
 	{ "blocksize=",             TWFLAG_BLOCKSIZE },
 	{ "canbewiped",             TWFLAG_CANBEWIPED },
@@ -227,6 +231,7 @@ TWPartition::TWPartition() {
 	Can_Be_Mounted = false;
 	Can_Be_Wiped = false;
 	Can_Be_Backed_Up = false;
+	Can_Be_Adv_Backed_Up = false;
 	Use_Rm_Rf = false;
 	Wipe_During_Factory_Reset = false;
 	Wipe_Available_in_GUI = false;
@@ -295,6 +300,7 @@ TWPartition::~TWPartition(void) {
 	// Do nothing
 }
 
+
 bool TWPartition::Process_Fstab_Line(const char *fstab_line, bool Display_Error, std::map<string, Flags_Map> *twrp_flags) {
 	char full_line[MAX_FSTAB_LINE_LENGTH];
 	char twflags[MAX_FSTAB_LINE_LENGTH] = "";
@@ -317,6 +323,7 @@ bool TWPartition::Process_Fstab_Line(const char *fstab_line, bool Display_Error,
 		return false; // There can't possibly be a valid fstab line that is less than 10 chars
 	if (fstab_line[0] == '#')
 		return false; // skip comments
+
 
 	if (strncmp(fstab_line, "/dev/", strlen("/dev/")) == 0 || strncmp(fstab_line, "/devices/", strlen("/devices/")) == 0) {
 		fstab_version = 2;
@@ -563,7 +570,7 @@ bool TWPartition::Process_Fstab_Line(const char *fstab_line, bool Display_Error,
 			Removable = true;
 			Wipe_Available_in_GUI = true;
 #else
-		if (Mount_Point == "/sdcard" || Mount_Point == "/external_sd" || Mount_Point == "/external_sdcard") {
+		if (Mount_Point == "/sdcard" || Mount_Point == "/external_sd" || Mount_Point == "/external_sdcard" || Mount_Point == "/sdcard1") {
 			Is_Storage = true;
 			Removable = true;
 			Wipe_Available_in_GUI = true;
@@ -660,6 +667,11 @@ bool TWPartition::Process_Fstab_Line(const char *fstab_line, bool Display_Error,
 	if (Mount_Point == "/persist" && Can_Be_Mounted) {
 		bool mounted = Is_Mounted();
 		if (mounted || Mount(false)) {
+			// Read the backup settings file
+			#ifndef OF_DEVICE_WITHOUT_PERSIST
+			DataManager::LoadPersistValues();
+			DataManager::FindPasswordBackup();
+			#endif
 			TWFunc::Fixup_Time_On_Boot("/persist/time/");
 			if (!mounted)
 				UnMount(false);
@@ -689,7 +701,7 @@ void TWPartition::Setup_Data_Partition(bool Display_Error) {
 	UnMount(false);
 
 #ifdef TW_INCLUDE_CRYPTO
-	#ifdef TW_PREPARE_DATA_MEDIA_EARLY
+	#ifdef OF_FIX_DECRYPTION_ON_DATA_MEDIA
 	if (datamedia)
 		Setup_Data_Media();
 	#endif
@@ -700,13 +712,15 @@ void TWPartition::Setup_Data_Partition(bool Display_Error) {
 		Set_FBE_Status();
 		Decrypted_Block_Device = crypto_blkdev;
 		LOGINFO("Data already decrypted, new block device: '%s'\n", crypto_blkdev);
-		#ifndef TW_PREPARE_DATA_MEDIA_EARLY
+		#ifndef OF_FIX_DECRYPTION_ON_DATA_MEDIA
 		if (datamedia)
 			Setup_Data_Media();
 		#endif
 		DataManager::SetValue(TW_IS_ENCRYPTED, 0);
+		DataManager::SetValue(FOX_ENCRYPTED_DEVICE, "1");
 	} else if (!Mount(false)) {
 		if (Is_Present) {
+			DataManager::SetValue(FOX_ENCRYPTED_DEVICE, "1");
 			if (Key_Directory.empty()) {
 				set_partition_data(Use_Original_Path ? Original_Path.c_str() : Actual_Block_Device.c_str(), Crypto_Key_Location.c_str());
 				if (cryptfs_check_footer() == 0) {
@@ -741,11 +755,14 @@ void TWPartition::Setup_Data_Partition(bool Display_Error) {
 		char crypto_state[255];
 		property_get("ro.crypto.state", crypto_state, "error");
 		if (!Decrypt_FBE_DE() && strcmp(crypto_state, "error") != 0) {
-			if (is_device_fbe == 1)
+			if (is_device_fbe == 1) {
+			     // check whether the device is encrypted, and, if so, report decryption failure
+			     if (PartitionManager.Storage_Is_Encrypted())
 				LOGERR("Unable to decrypt FBE device\n");
+			}
 		} else {
 			DataManager::SetValue(TW_IS_ENCRYPTED, 0);
-			#ifndef TW_PREPARE_DATA_MEDIA_EARLY
+			#ifndef OF_FIX_DECRYPTION_ON_DATA_MEDIA
 			if (datamedia)
 				Setup_Data_Media();
 			#endif
@@ -778,12 +795,26 @@ void TWPartition::Set_FBE_Status() {
 }
 
 bool TWPartition::Decrypt_FBE_DE() {
-	if (TWFunc::Path_Exists("/data/unencrypted/key/version")) {
+if (TWFunc::Path_Exists("/data/unencrypted/key/version")) {
 		DataManager::SetValue(TW_IS_FBE, 1);
 		PartitionManager.Set_Crypto_State();
 		PartitionManager.Set_Crypto_Type("file");
 		LOGINFO("File Based Encryption is present\n");
 #ifdef TW_INCLUDE_FBE
+	if (TWFunc::Fox_Property_Get("of_skip_fbe_decryption") == "true") {
+		gui_print_color("warning", "Skip FBE decryption is triggered. I will not try to decrypt...\n");
+		return false;
+	}
+
+	#ifdef OF_SKIP_FBE_DECRYPTION_SDKVERSION
+	    int current=TWFunc::Get_Android_SDK_Version();
+	    int avoid=atoi(OF_SKIP_FBE_DECRYPTION_SDKVERSION);
+	    if (current >= avoid) {
+	       gui_print_color("warning", "Skip FBE decryption for SDK %i (%s) or higher.\n\nThe device will NOT be decrypted...\n\n", avoid, TWFunc::sdknum_to_text(avoid).c_str());
+	       TWFunc::Fox_Property_Set("of_skip_fbe_decryption", "true");
+	       return false;
+	    }
+	#endif
 	Is_FBE = true;
 	ExcludeAll(Mount_Point + "/convert_fbe");
 	ExcludeAll(Mount_Point + "/unencrypted");
@@ -802,7 +833,6 @@ bool TWPartition::Decrypt_FBE_DE() {
 	ExcludeAll(Mount_Point + "/cache");
 	ExcludeAll(Mount_Point + "/per_boot"); // removed each boot by init
 	ExcludeAll(Mount_Point + "/gsi"); // cow devices
-
 	int retry_count = 3;
 	while (!android::keystore::Decrypt_DE() && --retry_count)
 		usleep(2000);
@@ -814,7 +844,7 @@ bool TWPartition::Decrypt_FBE_DE() {
 		string filename;
 		int pwd_type = android::keystore::Get_Password_Type(0, filename);
 		if (pwd_type < 0) {
-			LOGERR("This TWRP does not have synthetic password decrypt support\n");
+			LOGERR("This build does not have synthetic password decrypt support\n");
 			pwd_type = 0;  // default password
 		}
 		PartitionManager.Parse_Users();  // after load_all_de_keys() to parse_users
@@ -829,6 +859,7 @@ bool TWPartition::Decrypt_FBE_DE() {
 				ExcludeAll(Mount_Point + "/system/users/" + (*iter).userId + "/locksettings.db-wal");
 			}
 		}
+		//TWPartition::Fox_Add_Backup_Exclusions();
 		DataManager::SetValue(TW_CRYPTO_PWTYPE, pwd_type);
 		DataManager::SetValue("tw_crypto_pwtype_0", pwd_type);
 		DataManager::SetValue(TW_CRYPTO_PASSWORD, "");
@@ -836,7 +867,7 @@ bool TWPartition::Decrypt_FBE_DE() {
 		return true;
 	}
 #else
-		LOGERR("FBE found but FBE support not present in TWRP\n");
+	LOGERR("FBE found but FBE support not present!\n");
 #endif
 	}
 	DataManager::SetValue(TW_IS_FBE, 0);
@@ -927,6 +958,9 @@ void TWPartition::Apply_TW_Flag(const unsigned flag, const char* str, const bool
 			break;
 		case TWFLAG_BACKUPNAME:
 			Backup_Display_Name = str;
+			break;
+		case TWFLAG_ADVBACKUP:
+			Can_Be_Adv_Backed_Up = val;
 			break;
 		case TWFLAG_BLOCKSIZE:
 			Format_Block_Size = (unsigned long)(atol(str));
@@ -1076,10 +1110,11 @@ void TWPartition::Apply_TW_Flag(const unsigned flag, const char* str, const bool
 			Is_Super = true;
 			break;
 		case TWFLAG_FS_COMPRESS:
-			#ifdef TW_ENABLE_FS_COMPRESSION
+			#ifdef OF_ENABLE_FS_COMPRESSION
 				Needs_Fs_Compress = true;
 				LOGINFO("Enabling 'fs compression'\n");
 			#else
+				Needs_Fs_Compress = false;
 				LOGINFO("Ignoring the 'fscompress' fstab flag\n");
 			#endif
 			break;
@@ -1189,6 +1224,7 @@ bool TWPartition::Is_File_System(string File_System) {
 		File_System == "yaffs2" ||
 		File_System == "exfat" ||
 		File_System == "f2fs" ||
+		File_System == "mifs" ||
 		File_System == "erofs" ||
 		File_System == "squashfs" ||
 		File_System == "auto")
@@ -1277,7 +1313,7 @@ void TWPartition::Setup_Data_Media() {
 			Make_Dir("/sdcard", false);
 			Symlink_Mount_Point = "/sdcard";
 		}
-		#ifdef TW_PREPARE_DATA_MEDIA_EARLY
+		#ifdef OF_FIX_DECRYPTION_ON_DATA_MEDIA
 		if (Mount(false) && TWFunc::Path_Exists(Mount_Point + "/media/0")) {
 		#else
 		Mount(false);
@@ -1286,32 +1322,37 @@ void TWPartition::Setup_Data_Media() {
 			Storage_Path = Mount_Point + "/media/0";
 			Symlink_Path = Storage_Path;
 			DataManager::SetValue(TW_INTERNAL_PATH, Mount_Point + "/media/0");
-			#ifndef TW_INCLUDE_CRYPTO
-				DataManager::SetValue("tw_settings_path", TW_STORAGE_PATH);
-			#endif
 			UnMount(true);
 		}
 		DataManager::SetValue("tw_has_internal", 1);
 		DataManager::SetValue("tw_has_data_media", 1);
 		backup_exclusions.add_absolute_dir("/data/data/com.google.android.music/files");
-		backup_exclusions.add_absolute_dir("/data/per_boot"); // DJ9,14Jan2020 - exclude this dir to prevent "error 255" on AOSP ROMs that create and lock it
-		backup_exclusions.add_absolute_dir("/data/vendor/dumpsys");
 		backup_exclusions.add_absolute_dir("/data/cache");
-        backup_exclusions.add_absolute_dir("/data/misc/apexdata/com.android.art"); // exclude this dir to prevent "error 255" on AOSP Android 12
-		backup_exclusions.add_absolute_dir("/data/extm"); //exclude this dir to prevent "error 255" on MIUI
+		// -- extra excludes, to address various causes of "error 255"
+		backup_exclusions.add_absolute_dir("/data/per_boot"); // DJ9,14Jan2020 - exclude this dir to prevent "error 255" on AOSP ROMs that create and lock it
+		backup_exclusions.add_absolute_dir("/data/extm"); // DJ9,5July2020 - exclude this dir to prevent "error 255" on MIUI 12 ROMs
+		backup_exclusions.add_absolute_dir("/data/bootchart"); // DJ9,3Aug2020 - exclude this dir to error 255
+		backup_exclusions.add_absolute_dir("/data/vendor/dumpsys"); // DJ9,3Aug2020 - exclude this dir to error 255
+		backup_exclusions.add_absolute_dir("/data/misc/apexdata/com.android.art"); // exclude this dir to prevent "error 255" on AOSP Android 12
+		backup_exclusions.add_absolute_dir("/data/fonts");
+		backup_exclusions.add_absolute_dir("/data/nandswap");
+		// ---
+
 		backup_exclusions.add_absolute_dir("/data/gsi"); // Contains huge files (DSU System image + Userdata image), and won't work after restoration (requires configuration files in metadata)
 		backup_exclusions.add_absolute_dir("/data/adb/ksu/modules.img"); //After ksu 0.8.x the modules.img file became 1tb, which is inhibiting the execution of backups
 		wipe_exclusions.add_absolute_dir(Mount_Point + "/misc/vold"); // adopted storage keys
 		ExcludeAll(Mount_Point + "/system/storage.xml");
 
+		// Fix problems with restoring data partition backups
 		backup_exclusions.add_absolute_dir("/data/system/users/0/package-restrictions.xml");
+		backup_exclusions.add_absolute_dir("/data/system/users/0/package-restrictions.xml.reservecopy");
 
 		// board-customisable exclusions
 		#ifdef TW_BACKUP_EXCLUSIONS
 			std::vector<std::string> user_extra_exclusions = TWFunc::Split_String(TW_BACKUP_EXCLUSIONS, ",");
 			std::string s1;
 			for (const std::string& extra_x : user_extra_exclusions) {
-				s1 = android::base::Trim(extra_x);
+				s1 = TWFunc::trim(extra_x);
 				if (!s1.empty()) {
 					backup_exclusions.add_absolute_dir(s1);
 					LOGINFO("Adding user-defined path '%s' to the backup exclusions\n", s1.c_str());
@@ -1337,6 +1378,11 @@ void TWPartition::Setup_Data_Media() {
 		}
 	}
 	ExcludeAll(Mount_Point + "/media");
+#ifdef FOX_MISCELLANEOUS_ROOT_DIRECTORY
+	if (TWFunc::Get_Root_Path(Fox_Home) == Mount_Point) {
+		Storage_Path = FOX_MISCELLANEOUS_ROOT_DIRECTORY;
+	}
+#endif
 }
 
 void TWPartition::Find_Real_Block_Device(string& Block, bool Display_Error) {
@@ -1566,17 +1612,9 @@ bool TWPartition::Is_Mounted(void) {
 	test_path = Mount_Point + "/../.";
 	if (stat(test_path.c_str(), &st2) != 0)  return false;
 
-        // Check to see if a symlink mount point exists and is mounted
-        if (!Symlink_Mount_Point.empty()) {
-            scan_mounted_volumes();
-            const MountedVolume * sml = find_mounted_volume_by_mount_point(Symlink_Mount_Point.c_str());
-            if (sml != nullptr) {
-                return true;
-            }
-        }
-
 	// Compare the device IDs -- if they match then we're (probably) using tmpfs instead of an actual device
 	int ret = (st1.st_dev != st2.st_dev) ? true : false;
+
 	return ret;
 }
 
@@ -1591,6 +1629,7 @@ bool TWPartition::Is_File_System_Writable(void) {
 bool TWPartition::Mount(bool Display_Error) {
 	int exfat_mounted = 0;
 	unsigned int flags = Mount_Flags;
+	string mount_fs = "";
 
 	if (Is_Mounted()) {
 		return true;
@@ -1606,7 +1645,7 @@ bool TWPartition::Mount(bool Display_Error) {
 		string cmd = "/system/bin/exfat-fuse -o big_writes,max_read=131072,max_write=131072 " + Actual_Block_Device + " " + Mount_Point;
 		LOGINFO("cmd: %s\n", cmd.c_str());
 		string result;
-		if (TWFunc::Exec_Cmd(cmd, result, false) != 0) {
+		if (TWFunc::Exec_Cmd(cmd, result) != 0) {
 			LOGINFO("exfat-fuse failed to mount with result '%s', trying vfat\n", result.c_str());
 			Current_File_System = "vfat";
 		} else {
@@ -1636,7 +1675,7 @@ bool TWPartition::Mount(bool Display_Error) {
 		LOGINFO("cmd: '%s'\n", cmd.c_str());
 
 		if (TWFunc::Exec_Cmd(cmd) == 0) {
-			return true;
+			goto exit;
 		} else {
 			LOGINFO("ntfs-3g failed to mount, trying regular mount method.\n");
 		}
@@ -1647,6 +1686,8 @@ bool TWPartition::Mount(bool Display_Error) {
 
 	if (Mount_Read_Only || Current_File_System == "erofs")
 		flags |= MS_RDONLY;
+	else
+		flags &= ~MS_RDONLY;
 
 	if (Fstab_File_System == "yaffs2") {
 		// mount an MTD partition as a YAFFS2 filesystem.
@@ -1662,7 +1703,7 @@ bool TWPartition::Mount(bool Display_Error) {
 				return false;
 			} else {
 				LOGINFO("Mounted '%s' (MTD) as RO\n", Mount_Point.c_str());
-				return true;
+				goto exit;
 			}
 		} else {
 			struct stat st;
@@ -1685,11 +1726,11 @@ bool TWPartition::Mount(bool Display_Error) {
 					return false;
 				}
 			}
-			return true;
+			goto exit;
 		}
 	}
 
-	string mount_fs = Current_File_System;
+	mount_fs = Current_File_System;
 	if (Current_File_System == "exfat" && TWFunc::Path_Exists("/sys/module/texfat"))
 		mount_fs = "texfat";
 
@@ -1722,8 +1763,21 @@ bool TWPartition::Mount(bool Display_Error) {
 			}
 		} else {
 #endif
-			if (!Removable && Display_Error)
-				gui_msg(Msg(msg::kError, "fail_mount=Failed to mount '{1}' ({2})")(Mount_Point)(strerror(errno)));
+
+			if (
+			   (!Removable && Display_Error)
+			   #ifdef OF_FBE_METADATA_MOUNT_IGNORE
+			   // DJ9 (20200309)- check for /metadata - don't spam with mount error if metadata encryption is not being used
+			   && (Mount_Point != "/metadata")
+			   #endif
+			   )
+			   {
+			    #ifdef OF_REPORT_HARMLESS_MOUNT_ISSUES
+			      	gui_msg(Msg(msg::kError, "fail_mount=Failed to mount '{1}' ({2})")(Mount_Point)(strerror(errno)));
+			    #else
+				LOGINFO("Failed to mount '%s' (%s)\n", Mount_Point.c_str(), strerror(errno));
+			    #endif
+			   }
 			else
 				LOGINFO("Unable to mount '%s'\n", Mount_Point.c_str());
 			LOGINFO("Actual block device: '%s', current file system: '%s'\n", Actual_Block_Device.c_str(), Current_File_System.c_str());
@@ -1733,10 +1787,11 @@ bool TWPartition::Mount(bool Display_Error) {
 #endif
 	}
 
+exit:
 	if (Removable)
 		Update_Size(Display_Error);
 
-	if (!Symlink_Mount_Point.empty()) {
+	if (!Symlink_Mount_Point.empty()/* && Symlink_Mount_Point != "/sdcard"*/) {
 		if (!Bind_Mount(false))
 			return false;
 	}
@@ -1782,6 +1837,13 @@ bool TWPartition::UnMount(bool Display_Error, int flags) {
 
 		umount2(Mount_Point.c_str(), flags);
 		if (Is_Mounted()) {
+			if (Mount_Point == "/data" || Mount_Point == "/sdcard" || Mount_Point == "/data/media/0") {
+				LOGINFO("DEBUG: attempting again to unmount '%s'\n", Mount_Point.c_str());
+				TWFunc::Exec_Cmd("umount -l " + Mount_Point);
+				sleep(1);
+				if (!Is_Mounted())
+					return true;
+			}
 			if (Display_Error)
 				gui_msg(Msg(msg::kError, "fail_unmount=Failed to unmount '{1}' ({2})")(Mount_Point)(strerror(errno)));
 			else
@@ -1807,17 +1869,13 @@ bool TWPartition::ReMount_RW(bool Display_Error) {
 		return true;
 
 	bool ro = Mount_Read_Only;
-	int flags = Mount_Flags;
-
 	Mount_Read_Only = false;
-	Mount_Flags &= ~MS_RDONLY;
 
 	bool ret = ReMount(Display_Error);
 
 	Mount_Read_Only = ro;
-	Mount_Flags = flags;
 
-	return ret;
+	return ret && Is_File_System_Writable();
 }
 
 bool TWPartition::BlkDiscard() {
@@ -1847,14 +1905,21 @@ bool TWPartition::Wipe(string New_File_System) {
 
 	if (Has_Data_Media && Current_File_System == New_File_System) {
 		wiped = Wipe_Data_Without_Wiping_Media();
+
 		if (Mount_Point == "/data" && TWFunc::get_log_dir() == DATA_LOGS_DIR) {
 			bool created = PartitionManager.Recreate_Logs_Dir();
 			if (!created)
-				LOGERR("Unable to create log directory for TWRP\n");
+				LOGERR("Unable to create log directory\n");
 		}
 		recreate_media = false;
 	} else {
 		DataManager::GetValue(TW_RM_RF_VAR, check);
+
+		if (Mount_Point == "/storage")
+		  {
+	   	    LOGINFO("DEBUG - OrangeFox: wiping /storage with \"rm -rf\" ... \n");
+	   	    wiped = Wipe_RMRF();
+		  } else
 		if (check || Use_Rm_Rf)
 			wiped = Wipe_RMRF();
 		else if (New_File_System == "ext4")
@@ -1867,15 +1932,16 @@ bool TWPartition::Wipe(string New_File_System) {
 			wiped = Wipe_NTFS();
 		else if (New_File_System == "yaffs2")
 			wiped = Wipe_MTD();
-		else if (New_File_System == "f2fs")
+		else if (New_File_System == "f2fs" || Current_File_System == "mifs")
 			wiped = Wipe_F2FS();
 		else if (New_File_System == "vfat")
 			wiped = Wipe_FAT();
+		else if (New_File_System == "emmc")
+			wiped = BlkDiscard();
 		else {
 			LOGERR("Unable to wipe '%s' -- unknown file system '%s'\n", Mount_Point.c_str(), New_File_System.c_str());
 			return false;
 		}
-		update_crypt = wiped;
 		update_crypt = false;
 	}
 
@@ -1943,7 +2009,7 @@ bool TWPartition::Can_Repair() {
 		return true;
 	else if (Current_File_System == "exfat" && TWFunc::Path_Exists("/system/bin/fsck.exfat"))
 		return true;
-	else if (Current_File_System == "f2fs" && TWFunc::Path_Exists("/system/bin/fsck.f2fs"))
+	else if ((Current_File_System == "f2fs"  || Current_File_System == "mifs") && TWFunc::Path_Exists("/system/bin/fsck.f2fs"))
 		return true;
 	else if ((Current_File_System == "ntfs" || Current_File_System == "tntfs") && (TWFunc::Path_Exists("/system/bin/ntfsfix") || TWFunc::Path_Exists("/system/bin/fsck.ntfs")))
 		return true;
@@ -2010,7 +2076,7 @@ bool TWPartition::Repair() {
 			return false;
 		}
 	}
-	if (Current_File_System == "f2fs") {
+	if (Current_File_System == "f2fs" || Current_File_System == "mifs") {
 		if (!TWFunc::Path_Exists("/system/bin/fsck.f2fs")) {
 			gui_msg(Msg(msg::kError, "repair_not_exist={1} does not exist! Cannot repair!")("fsck.f2fs"));
 			return false;
@@ -2019,8 +2085,18 @@ bool TWPartition::Repair() {
 			return false;
 		gui_msg(Msg("repairing_using=Repairing {1} using {2}...")(Display_Name)("fsck.f2fs"));
 		Find_Actual_Block_Device();
-		command = "/system/bin/fsck.f2fs -a " + Actual_Block_Device;
+		command = "/system/bin/fsck.f2fs -y " + Actual_Block_Device;
 		LOGINFO("Repair command: %s\n", command.c_str());
+		// try to unbind /sdcard if it is still bind-mounted
+		#ifdef OF_UNBIND_SDCARD_F2FS
+		if (Mount_Point == "/data") {
+			LOGINFO("OrangeFox: bind-unmounting /sdcard before f2fs data repair...\n");
+			usleep(32768);
+			string nul;
+			TWFunc::Exec_Cmd("umount /sdcard", nul);
+			usleep(32768);
+		}
+		#endif
 		if (TWFunc::Exec_Cmd(command) == 0) {
 			gui_msg("done=Done.");
 			return true;
@@ -2130,9 +2206,10 @@ bool TWPartition::Backup(PartitionSettings *part_settings, pid_t *tar_fork_pid) 
 }
 
 bool TWPartition::Restore(PartitionSettings *part_settings) {
-	TWFunc::GUI_Operation_Text(TW_RESTORE_TEXT, Display_Name, gui_parse_text("{@restoring_hdr}"));
-	LOGINFO("Restore filename is: %s/%s\n", part_settings->Backup_Folder.c_str(), Backup_FileName.c_str());
-
+  	if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1) {
+	    TWFunc::GUI_Operation_Text(TW_RESTORE_TEXT, Display_Name, gui_parse_text("{@restoring_hdr}"));
+	    LOGINFO("Restore filename is: %s/%s\n", part_settings->Backup_Folder.c_str(), Backup_FileName.c_str());
+	}
 	string Restore_File_System = Get_Restore_File_System(part_settings);
 
 	if (Is_File_System(Restore_File_System))
@@ -2188,6 +2265,18 @@ bool TWPartition::Decrypt(string Password) {
 bool TWPartition::Wipe_Encryption() {
 	bool Save_Data_Media = Has_Data_Media;
 	bool ret = false;
+	std::string the_wipe_fs;
+
+	if (TWFunc::Block_Operations_Until_Reboot())
+		return false;
+
+#if defined(OF_FORCE_DATA_FORMAT_F2FS)
+	the_wipe_fs = "f2fs";
+#elif defined(OF_FORCE_DATA_FORMAT_EXT4)
+	the_wipe_fs = "ext4";
+#else
+	the_wipe_fs = Fstab_File_System;
+#endif
 	BasePartition* base_partition = make_partition();
 
 	if (!base_partition->PreWipeEncryption())
@@ -2213,26 +2302,36 @@ bool TWPartition::Wipe_Encryption() {
 	Decrypted_Block_Device = "";
 	Is_Decrypted = false;
 	Is_Encrypted = false;
-	if (Wipe(Fstab_File_System)) {
+
+#ifdef OF_DISPLAY_FORMAT_FILESYSTEMS_DEBUG_INFO
+	gui_print("DEBUG: Fstab_File_System=%s\n", Fstab_File_System.c_str());
+	gui_print("DEBUG: Current_File_System=%s\n", Current_File_System.c_str());
+	gui_print("DEBUG: Format_Target_File_System=%s\n", the_wipe_fs.c_str());
+#endif
+
+	if (Wipe(the_wipe_fs)) {
 		Has_Data_Media = Save_Data_Media;
 		DataManager::SetValue(TW_IS_ENCRYPTED, 0);
 #ifndef TW_OEM_BUILD
 		gui_msg("format_data_msg=You may need to reboot recovery to be able to use /data again.");
 #endif
 		if (Is_FBE) {
-			gui_msg(Msg(msg::kWarning, "data_media_fbe_msg=TWRP will not recreate /data/media on an FBE device. Please reboot into your rom to create /data/media."));
+		    if (DataManager::GetIntValue(FOX_DISABLE_FORCED_ENCRYPTION) != 1) {
+			gui_msg(Msg(msg::kWarning, "data_media_fbe_msg=OrangeFox will not recreate /data/media on an FBE device. Please reboot into your rom to create /data/media."));
+		    }
 		} else {
 			if (Has_Data_Media && !Symlink_Mount_Point.empty()) {
 				if (Mount(false))
 					PartitionManager.Add_MTP_Storage(MTP_Storage_ID);
 			}
 		}
-
 		ret = true;
 		if (!Key_Directory.empty())
 			ret = PartitionManager.Wipe_By_Path(Key_Directory);
-		if (ret)
+		if (ret) {
 			ret = base_partition->PostWipeEncryption();
+			TWFunc::PostWipeEncryption();
+		}
 		goto exit;
 	} else {
 		Has_Data_Media = Save_Data_Media;
@@ -2335,15 +2434,25 @@ bool TWPartition::Wipe_EXTFS(string File_System) {
 	string size_str = dout;
 	string Command;
 
+	#ifdef OF_UNBIND_SDCARD_F2FS
+	if (Mount_Point == "/data") {
+		LOGINFO("OrangeFox: trying to unmount %s (again) before extFS data format...\n", Display_Name.c_str());
+		usleep(32768);
+		TWFunc::Exec_Cmd("umount " + Actual_Block_Device + " > /dev/null 2>&1", false);
+		usleep(32768);
+	}
+	#endif
+
 	gui_msg(Msg("formatting_using=Formatting {1} using {2}...")(Display_Name)("mke2fs"));
 
-	// Execute mke2fs to create empty ext4 filesystem
+	// Execute mke2fs to create empty ext4 filesystem (enable projid by default)
 	Command = "mke2fs -t " + File_System + " -b 4096 -I 512";
 	if (Needs_Metadata_Csum) {
 		Command += " -O metadata_csum,64bit,extent";
 	}
 	Command += " " + Actual_Block_Device + " " + size_str;
 	LOGINFO("mke2fs command: %s\n", Command.c_str());
+
 	ret = TWFunc::Exec_Cmd(Command);
 	if (ret) {
 		gui_msg(Msg(msg::kError, "unable_to_wipe=Unable to wipe {1}.")(Display_Name));
@@ -2442,7 +2551,6 @@ bool TWPartition::Wipe_EXT4() {
 
 bool TWPartition::Wipe_FAT() {
 	string command;
-
 	if (!UnMount(true))
 		return false;
 
@@ -2472,6 +2580,7 @@ bool TWPartition::Wipe_EXFAT() {
 
 	if (!UnMount(true))
 		return false;
+
 	if (TWFunc::Path_Exists("/system/bin/mkexfatfs")) {
 		gui_msg(Msg("formatting_using=Formatting {1} using {2}...")(Display_Name)("mkexfatfs"));
 		Find_Actual_Block_Device();
@@ -2543,15 +2652,19 @@ bool TWPartition::Wipe_F2FS() {
 	if (!UnMount(true))
 		return false;
 
+	/*
+	* This function now supports casefolding and project id quota.
+	* Your device tree should include this:
+		$(call inherit-product, $(SRC_TARGET_DIR)/product/emulated_storage.mk)
+	*/
 	if (TWFunc::Path_Exists("/system/bin/make_f2fs"))
 		f2fs_command = "/system/bin/make_f2fs -g android";
 	else {
-		LOGINFO("make_f2fs binary not found, using rm -rf to wipe.\n");
+		LOGINFO("mkfs_f2fs binary not found, using rm -rf to wipe.\n");
 		return Wipe_RMRF();
 	}
 
 	bool NeedPreserveFooter = true;
-	bool needs_casefold = false;
 
 	Find_Actual_Block_Device();
 	if (!Is_Present) {
@@ -2560,6 +2673,13 @@ bool TWPartition::Wipe_F2FS() {
 		return false;
 	}
 
+    	if (!Needs_Fs_Compress) {
+    		Needs_Fs_Compress = android::base::GetBoolProperty("vold.has_compress", false);
+    		if (Needs_Fs_Compress)
+			LOGINFO("Enabling 'fs compression' ('vold.has_compress=true')\n");
+    	}
+
+	bool needs_casefold = false;
 	if (Mount_Point == "/data") {
 		needs_casefold = android::base::GetBoolProperty("external_storage.casefold.enabled", false);
 	}
@@ -2570,15 +2690,18 @@ bool TWPartition::Wipe_F2FS() {
 
 	if (NeedPreserveFooter)
 		Length < 0 ? dev_sz += Length : dev_sz -= CRYPT_FOOTER_OFFSET;
+
 	char dev_sz_str[48];
 	sprintf(dev_sz_str, "%llu", (dev_sz / 4096));
 
 	// Project ID
 	f2fs_command += " -O project_quota,extra_attr";
 
-	if(needs_casefold)
+	// Casefolding for /data
+	if (needs_casefold)
 		f2fs_command += " -O casefold -C utf8";
 
+	// FsCompress
 	if (Needs_Fs_Compress)
 		f2fs_command += " -O compression,extra_attr";
 
@@ -2596,7 +2719,33 @@ bool TWPartition::Wipe_F2FS() {
 			Crypto_Key_Location != "footer") {
 		NeedPreserveFooter = false;
 	}
-	LOGINFO("make_f2fs command: %s\n", f2fs_command.c_str());
+	LOGINFO("mkfs_f2fs command: %s\n", f2fs_command.c_str());
+
+	// try to unbind /sdcard if it is still bind-mounted
+	#ifdef OF_UNBIND_SDCARD_F2FS
+		if (Mount_Point == "/data") {
+			LOGINFO("OrangeFox: bind-unmounting /sdcard before f2fs data format...\n");
+			usleep(32768);
+			string nul;
+			TWFunc::Exec_Cmd("umount -f /sdcard /data", nul);
+			usleep(32768);
+		}
+	#endif
+
+	#ifdef OF_USE_DMCTL
+	if (TWFunc::Path_Exists("/dev/block/mapper/userdata")) {
+		LOGINFO("OrangeFox: running dmctl before formatting...\n");
+		TWFunc::Exec_Cmd("dmctl delete userdata", false);
+		usleep(32768);
+	}
+	#elif defined(FOX_USE_DMSETUP)
+	if (TWFunc::Path_Exists("/dev/block/mapper/userdata")) {
+		LOGINFO("OrangeFox: running dmsetup before formatting...\n");
+		TWFunc::Exec_Cmd("dmsetup remove -f userdata", false);
+		usleep(32768);
+	}
+	#endif
+
 	if (TWFunc::Exec_Cmd(f2fs_command) == 0) {
 		if (NeedPreserveFooter)
 			Wipe_Crypto_Key();
@@ -2745,8 +2894,10 @@ bool TWPartition::Backup_Tar(PartitionSettings *part_settings, pid_t *tar_fork_p
 	if (!Mount(true))
 		return false;
 
-	TWFunc::GUI_Operation_Text(TW_BACKUP_TEXT, Backup_Display_Name, gui_parse_text("{@backing}"));
-	gui_msg(Msg("backing_up=Backing up {1}...")(Backup_Display_Name));
+  	if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1) {
+      	   TWFunc::GUI_Operation_Text(TW_BACKUP_TEXT, Backup_Display_Name, gui_parse_text("{@backing}"));
+	   gui_msg(Msg("backing_up=Backing up {1}...")(Backup_Display_Name));
+	}
 
 	DataManager::GetValue(TW_USE_COMPRESSION_VAR, tar.use_compression);
 
@@ -2800,9 +2951,10 @@ bool TWPartition::Backup_Tar(PartitionSettings *part_settings, pid_t *tar_fork_p
 bool TWPartition::Backup_Image(PartitionSettings *part_settings) {
 	string Full_FileName, adb_file_name;
 
-	TWFunc::GUI_Operation_Text(TW_BACKUP_TEXT, Display_Name, gui_parse_text("{@backing}"));
-	gui_msg(Msg("backing_up=Backing up {1}...")(Backup_Display_Name));
-
+  	if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1) {
+	   TWFunc::GUI_Operation_Text(TW_BACKUP_TEXT, Display_Name, gui_parse_text("{@backing}"));
+	    gui_msg(Msg("backing_up=Backing up {1}...")(Backup_Display_Name));
+	}
 	Backup_FileName = Backup_Name + "." + Current_File_System + ".win";
 
 	if (part_settings->adbbackup) {
@@ -2932,8 +3084,10 @@ exit:
 bool TWPartition::Backup_Dump_Image(PartitionSettings *part_settings) {
 	string Full_FileName, Command;
 
-	TWFunc::GUI_Operation_Text(TW_BACKUP_TEXT, Display_Name, gui_parse_text("{@backing}"));
-	gui_msg(Msg("backing_up=Backing up {1}...")(Backup_Display_Name));
+  	if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1) {
+	   TWFunc::GUI_Operation_Text(TW_BACKUP_TEXT, Display_Name, gui_parse_text("{@backing}"));
+	   gui_msg(Msg("backing_up=Backing up {1}...")(Backup_Display_Name));
+	}
 
 	if (part_settings->progress)
 		part_settings->progress->SetPartitionSize(Backup_Size);
@@ -2997,24 +3151,35 @@ bool TWPartition::Restore_Tar(PartitionSettings *part_settings) {
 	string Full_FileName;
 	bool ret = false;
 	string Restore_File_System = Get_Restore_File_System(part_settings);
+	bool keep_internal_storage_data =
+		(DataManager::GetStrValue("of_keep_storage_data") == "1") && (Mount_Point == "/storage" || Backup_Path == "/storage") &&
+		(Backup_Display_Name == "Internal Storage" || Storage_Name == "Internal Storage" || Primary_Block_Device == "/data/media/0");
 
 	if (Has_Android_Secure) {
 		if (!Wipe_AndSec())
 			return false;
 	} else {
-		gui_msg(Msg("wiping=Wiping {1}")(Backup_Display_Name));
+		if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1 && !keep_internal_storage_data) {
+		   gui_msg(Msg("wiping=Wiping {1}")(Backup_Display_Name));
+		}
 		if (Has_Data_Media && Mount_Point == "/data" && Restore_File_System != Current_File_System) {
 			gui_msg(Msg(msg::kWarning, "datamedia_fs_restore=WARNING: This /data backup was made with {1} file system! The backup may not boot unless you change back to {1}.")(Restore_File_System));
 			if (!Wipe_Data_Without_Wiping_Media())
 				return false;
 		} else {
-			if (!Wipe(Restore_File_System))
-				return false;
+			// don't wipe internal storage before restoring a backup
+			if (keep_internal_storage_data) {
+				gui_print("Not wiping /storage before restore ...\n");
+			} else {
+				if (!Wipe(Restore_File_System))
+					return false;
+			}
 		}
 	}
-	TWFunc::GUI_Operation_Text(TW_RESTORE_TEXT, Backup_Display_Name, gui_parse_text("{@restoring_hdr}"));
-	gui_msg(Msg("restoring=Restoring {1}...")(Backup_Display_Name));
-
+	if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1) {
+	   TWFunc::GUI_Operation_Text(TW_RESTORE_TEXT, Backup_Display_Name, gui_parse_text("{@restoring_hdr}"));
+	   gui_msg(Msg("restoring=Restoring {1}...")(Backup_Display_Name));
+	}
 	// Remount as read/write as needed so we can restore the backup
 	if (!ReMount_RW(true))
 		return false;
@@ -3066,8 +3231,10 @@ bool TWPartition::Restore_Image(PartitionSettings *part_settings) {
 	string Full_FileName;
 	string Restore_File_System = Get_Restore_File_System(part_settings);
 
-	TWFunc::GUI_Operation_Text(TW_RESTORE_TEXT, Backup_Display_Name, gui_parse_text("{@restoring_hdr}"));
-	gui_msg(Msg("restoring=Restoring {1}...")(Backup_Display_Name));
+  	if (DataManager::GetIntValue(FOX_RUN_SURVIVAL_BACKUP) != 1) {
+	   TWFunc::GUI_Operation_Text(TW_RESTORE_TEXT, Backup_Display_Name, gui_parse_text("{@restoring_hdr}"));
+	   gui_msg(Msg("restoring=Restoring {1}...")(Backup_Display_Name));
+	}
 
 	if (part_settings->adbbackup)
 		Full_FileName = TW_ADB_RESTORE;
@@ -3130,11 +3297,22 @@ bool TWPartition::Update_Size(bool Display_Error) {
 
 	if (Has_Data_Media) {
 		if (Mount(Display_Error)) {
-			Used = backup_exclusions.Get_Folder_Size(Mount_Point);
-			Backup_Size = Used;
-			int bak = (int)(Used / 1048576LLU);
-			int fre = (int)(Free / 1048576LLU);
-			LOGINFO("Data backup size is %iMB, free: %iMB.\n", bak, fre);
+			/*
+			 * Avoid recursively scanning credential-encrypted data before
+			 * FBE decryption. Update_System_Details() recalculates the
+			 * actual backup size after decryption.
+			 */
+			if (Is_Encrypted && !Is_Decrypted) {
+			        Used = Size - Free;
+			        Backup_Size = 0;
+			        LOGINFO("Skipping data backup size calculation until decryption.\n");
+			} else {
+			        Used = backup_exclusions.Get_Folder_Size(Mount_Point);
+			        Backup_Size = Used;
+			        int bak = (int)(Used / 1048576LLU);
+			        int fre = (int)(Free / 1048576LLU);
+			        LOGINFO("Data backup size is %iMB, free: %iMB.\n", bak, fre);
+			}
 		} else {
 			if (!Was_Already_Mounted)
 				UnMount(false);
@@ -3144,6 +3322,20 @@ bool TWPartition::Update_Size(bool Display_Error) {
 		if (Mount(Display_Error))
 			Backup_Size = backup_exclusions.Get_Folder_Size(Backup_Path);
 		else {
+			if (!Was_Already_Mounted)
+				UnMount(false);
+			goto fail;
+		}
+	} else if (Mount_Point == "/storage") {
+		if (Mount(Display_Error)) {
+			// WiP: don't process this until the decryption is completed (unless the device is unencrypted)
+			if (TWFunc::Fox_Property_Get("twrp.decrypt.done") == "true" // either decryption is completed
+			|| !PartitionManager.Storage_Is_Encrypted() // or the device is unencrypted
+			) {
+				Used = backup_exclusions.Get_Folder_Size(Mount_Point);
+				Backup_Size = Used;
+			}
+		} else {
 			if (!Was_Already_Mounted)
 				UnMount(false);
 			goto fail;
@@ -3321,7 +3513,7 @@ uint64_t TWPartition::Get_Max_FileSize() {
 		maxFileSize = 16 * constPB; //16 PB
 	else if (Current_File_System == "ext3")
 		maxFileSize = 2 * constTB; //2 TB
-	else if (Current_File_System == "f2fs")
+	else if (Current_File_System == "f2fs" || Current_File_System == "mifs")
 		maxFileSize = 3.94 * constTB; //3.94 TB
 	else
 		maxFileSize = 100000000L;
@@ -3539,10 +3731,10 @@ int TWPartition::Decrypt_Adopted() {
 			thekey.append(buf, n);
 		}
 		close(fdkey);
-		// unsigned char* key = (unsigned char*) thekey.data();
-		// cryptfs_revert_ext_volume(part_guid);
+		//unsigned char* key = (unsigned char*) thekey.data();
+		//cryptfs_revert_ext_volume(part_guid);
 
-		// ret = cryptfs_setup_ext_volume(part_guid, Adopted_Block_Device.c_str(), key, thekey.size(), crypto_blkdev);
+		//ret = cryptfs_setup_ext_volume(part_guid, Adopted_Block_Device.c_str(), key, thekey.size(), crypto_blkdev);
 		if (ret == 0) {
 			LOGINFO("adopted storage new block device: '%s'\n", crypto_blkdev);
 			Decrypted_Block_Device = crypto_blkdev;
@@ -3553,7 +3745,7 @@ int TWPartition::Decrypt_Adopted() {
 				LOGERR("Failed to mount decrypted adopted storage device\n");
 				Is_Decrypted = false;
 				Is_Encrypted = false;
-				// cryptfs_revert_ext_volume(part_guid);
+				//cryptfs_revert_ext_volume(part_guid);
 				ret = 1;
 			} else {
 				UnMount(false);
@@ -3598,7 +3790,7 @@ void TWPartition::Revert_Adopted() {
 	if (!Adopted_GUID.empty()) {
 		PartitionManager.Remove_MTP_Storage(Mount_Point);
 		UnMount(false);
-		// cryptfs_revert_ext_volume(Adopted_GUID.c_str());
+		//cryptfs_revert_ext_volume(Adopted_GUID.c_str());
 		Is_Adopted_Storage = false;
 		Is_Encrypted = false;
 		Is_Decrypted = false;
@@ -3634,12 +3826,40 @@ string TWPartition::Get_Backup_Name() {
 	return Backup_Name;
 }
 
-string TWPartition::Get_Mount_Point() {
-	return Mount_Point;
-}
+void TWPartition::Fox_Add_Backup_Exclusions() {
+#if defined(TW_INCLUDE_FBE) && defined(OF_SKIP_MULTIUSER_FOLDERS_BACKUP)
+  if (DataManager::GetIntValue(TW_IS_FBE) == 1) {
+	std::vector<users_struct>::iterator iter;
+	std::vector<users_struct>* userList = PartitionManager.Get_Users_List();
+	string user;
+	for (iter = userList->begin(); iter != userList->end(); iter++) {
+	  if (atoi((*iter).userId.c_str()) != 0) {
+	     user = (*iter).userId;
+   	     if (TWFunc::Path_Exists("/data/media/" + user) || TWFunc::Path_Exists("/data/user/" + user)) {
+   	   	LOGINFO("- Avoiding parallel-apps/dual-apps/multi-user backup issues for user %s\n", user.c_str());
+   	   	backup_exclusions.add_absolute_dir("/data/media/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/user/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/misc/user/" + user);
 
-void TWPartition::Set_Block_Device(std::string block_device) {
-	Primary_Block_Device = Actual_Block_Device = block_device;
+   	   	// _ce/x
+   	   	backup_exclusions.add_absolute_dir("/data/vendor_ce/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/system_ce/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/user_ce/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/misc_ce/" + user);
+
+		// _de/x
+   	   	backup_exclusions.add_absolute_dir("/data/vendor_de/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/system_de/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/user_de/" + user);
+   	   	backup_exclusions.add_absolute_dir("/data/misc_de/" + user);
+
+		// system/users/x
+   	   	backup_exclusions.add_absolute_dir("/data/system/users/" + user);
+   	     }
+	  }
+	}
+  }
+ #endif
 }
 
 bool TWPartition::Get_Super_Status() {
@@ -3655,6 +3875,10 @@ void TWPartition::Set_Can_Be_Wiped(bool val) {
 	Wipe_Available_in_GUI = val;
 }
 
+void TWPartition::Set_Block_Device(std::string block_device) {
+	Primary_Block_Device = Actual_Block_Device = block_device;
+}
+
 std::string TWPartition::Get_Backup_FileName() {
 	return Backup_FileName;
 }
@@ -3666,3 +3890,8 @@ std::string TWPartition::Get_Display_Name() {
 bool TWPartition::Is_SlotSelect() {
 	return SlotSelect;
 }
+
+string TWPartition::Get_Mount_Point() {
+	return Mount_Point;
+}
+//* 
