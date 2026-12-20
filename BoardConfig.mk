@@ -8,8 +8,20 @@
 # The build system resolves this from the selected BoardConfig.mk.
 DEVICE_PATH := $(TARGET_DEVICE_DIR)
 
+# Apply the Unisoc source overlay automatically so a clean twrp-12.1 checkout
+# builds without running any script by hand. The script is idempotent and
+# stores original files under prebuilt/sourcecode/original (git-ignored).
+CP3NV1_OVERLAY_SCRIPT := $(DEVICE_PATH)/prebuilt/sourcecode/patch.sh
+ifeq ($(wildcard $(CP3NV1_OVERLAY_SCRIPT)),)
+$(error Missing cp3nv1 source overlay script: $(CP3NV1_OVERLAY_SCRIPT))
+endif
+CP3NV1_OVERLAY_STATUS := $(shell sh $(CP3NV1_OVERLAY_SCRIPT) >/dev/null 2>&1; echo $$?)
+ifneq ($(CP3NV1_OVERLAY_STATUS),0)
+$(error Failed to apply $(CP3NV1_OVERLAY_SCRIPT). Run "sh $(CP3NV1_OVERLAY_SCRIPT)" from the source root to see the error.)
+endif
+
 # Generated from Android 13 stock properties.
-# The shrp-12.1 manifest supplies the prepatched source projects.
+# Use this tree with the twrp-12.1 source branch or the shrp-12.1 manifest.
 ALLOW_MISSING_DEPENDENCIES := true
 BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 

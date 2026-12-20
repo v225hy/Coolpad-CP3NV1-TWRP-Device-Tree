@@ -1,14 +1,14 @@
-# SHRP 12.1 Device Tree for Coolpad CP3NV1
+# TWRP Device Tree for Coolpad CP3NV1
 
 Device tree for Coolpad CP3NV1 (Unisoc UMS9620 / board 2262SG), generated from
-the stock Android 13 `vendor_boot` image.
+the stock Android 13 `vendor_boot` image. Use the `twrp-12.1` source branch.
 
 ## Build
 
 ```bash
-repo init --depth=1 -u https://github.com/v225hy/Coolpad-CP3NV1-TWRP-Device-Tree.git -b shrp-12.1
+repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
 repo sync -c -j$(nproc)
-git clone -b shrp-12.1 https://github.com/v225hy/Coolpad-CP3NV1-TWRP-Device-Tree.git device/coolpad/cp3nv1
+git clone https://github.com/v225hy/Coolpad-CP3NV1-TWRP-Device-Tree device/coolpad/cp3nv1
 
 source build/envsetup.sh
 lunch twrp_cp3nv1-eng
@@ -29,15 +29,26 @@ The device tree works in both `device/coolpad/cp3nv1` and
 A full `repo sync` of the minimal manifest is expected (`prebuilts/misc`
 provides `commons-cli-1.2` and the robolectric runtimes used by the build).
 
-## Prepatched sources
+## Source overlay
 
-The manifest pins the CP3NV1 changes in `bootable/recovery`, `vendor/twrp`,
-`system/core` and `system/vold` using the `cp3nv1-shrp-12.1-*-v1` Git tags.
-`repo sync` checks out the tagged commits directly.
+The stock Unisoc sources need small changes in `bootable/recovery`,
+`system/core` and `vendor/twrp` (decryption, DRM legacy modeset, early adb,
+erofs read-only mounts, super size, fastbootd slot fallback, SC27XX haptics).
+They are kept in `prebuilt/sourcecode/files` and listed in
+`prebuilt/sourcecode/source-files.txt`.
 
-For the SkyHawk workflow, set both the manifest URL and device tree URL to
-this repository, both branch inputs to `shrp-12.1`, and the build target to
-`vendorboot`.
+`BoardConfig.mk` runs `prebuilt/sourcecode/patch.sh` automatically during
+`lunch`/build, so no manual patching step is needed. The script is idempotent
+and saves the original files under `prebuilt/sourcecode/original/`
+(git-ignored).
+
+Manual helpers:
+
+```bash
+sh device/coolpad/cp3nv1/prebuilt/sourcecode/patch.sh --check   # show status
+sh device/coolpad/cp3nv1/prebuilt/sourcecode/patch.sh           # apply
+sh device/coolpad/cp3nv1/prebuilt/sourcecode/recovery.sh        # restore originals
+```
 
 ## Device notes
 
