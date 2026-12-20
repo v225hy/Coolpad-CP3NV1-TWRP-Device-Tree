@@ -32,8 +32,8 @@ provides `commons-cli-1.2` and the robolectric runtimes used by the build).
 ## Prepatched sources
 
 The manifest pins the CP3NV1 changes in `bootable/recovery`, `vendor/twrp`,
-`system/core` and `system/vold`. The changes are committed on the `shrp-src-*`
-branches in this repository. `repo sync` checks out those commits directly.
+`system/core` and `system/vold` using the `cp3nv1-shrp-12.1-*-v1` Git tags.
+`repo sync` checks out the tagged commits directly.
 
 For the SkyHawk workflow, set both the manifest URL and device tree URL to
 this repository, both branch inputs to `shrp-12.1`, and the build target to

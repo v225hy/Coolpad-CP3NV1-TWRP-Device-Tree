@@ -48,12 +48,12 @@
     <project path="external/python3" name="android_external_python3" remote="TeamWin" revision="android-12.1"/>
     <project path="external/sqlite" name="android_external_sqlite" remote="TeamWin" revision="android-12.1"/>
     <project path="packages/modules/adb" name="android_packages_modules_adb" remote="TeamWin" revision="android-12.1"/>
-    <project path="system/core" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-core" revision="af5ef996b1614c15b143cf9941a90006ea889662" upstream="refs/heads/shrp-src-system-core"/>
+    <project path="system/core" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-core" revision="refs/tags/cp3nv1-shrp-12.1-system-core-v1"/>
     <project path="system/libhidl" name="android_system_libhidl" remote="TeamWin" revision="android-12.1"/>
     <project path="system/libhwbinder" name="android_system_libhwbinder" remote="TeamWin" revision="android-12.1"/>
     <project path="system/security" name="android_system_security" remote="TeamWin" revision="android-12.1"/>
     <project path="system/update_engine" name="android_system_update_engine" remote="TeamWin" revision="android-12.1"/>
-    <project path="system/vold" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-vold" revision="48f920802b5d2e04f531e6edfaf26ffaad056ac7" upstream="refs/heads/shrp-src-system-vold"/>
+    <project path="system/vold" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-vold" revision="refs/tags/cp3nv1-shrp-12.1-system-vold-v1"/>
     <project path="system/extras" name="android_system_extras" remote="TeamWin" revision="android-12.1"/>
 
     <!-- Include phh's treble repo for lptools support -->

@@ -17,7 +17,7 @@
         <linkfile src="tools" dest="build/tools"/>
         <linkfile src="shrp" dest="build/shrp" />
     </project>
-  <project path="bootable/recovery" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-recovery" revision="b3d79c92201ea71c9ba95431080b16463205307a" upstream="refs/heads/shrp-src-recovery"/>
+  <project path="bootable/recovery" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-recovery" revision="refs/tags/cp3nv1-shrp-12.1-recovery-v1"/>
   <project path="vendor/shrp" name="android_vendor_shrp" remote="SHRP-Reborn" revision="android-12.1"/>
-  <project path="vendor/twrp" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-vendor" revision="892dc50c3f4da11f56a5bb94804965186df55b8b" upstream="refs/heads/shrp-src-vendor-twrp"/>
+  <project path="vendor/twrp" name="Coolpad-CP3NV1-TWRP-Device-Tree" remote="cp3nv1-vendor" revision="refs/tags/cp3nv1-shrp-12.1-vendor-twrp-v1"/>
 </manifest>
