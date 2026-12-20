@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#include <private/android_filesystem_config.h>
 #include <map>
 #include <vector>
 #include <dirent.h>

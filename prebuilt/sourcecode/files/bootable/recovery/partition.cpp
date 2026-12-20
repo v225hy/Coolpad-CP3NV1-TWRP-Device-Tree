@@ -1628,6 +1628,8 @@ bool TWPartition::Is_File_System_Writable(void) {
 
 bool TWPartition::Mount(bool Display_Error) {
 	int exfat_mounted = 0;
+	int mount_ret = 0;
+	int mount_errno = 0;
 	unsigned int flags = Mount_Flags;
 	string mount_fs = "";
 
@@ -1734,8 +1736,8 @@ bool TWPartition::Mount(bool Display_Error) {
 	if (Current_File_System == "exfat" && TWFunc::Path_Exists("/sys/module/texfat"))
 		mount_fs = "texfat";
 
-	int mount_ret = 0;
-	int mount_errno = 0;
+	mount_ret = 0;
+	mount_errno = 0;
 	if (!exfat_mounted) {
 		mount_ret = mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, Mount_Options.c_str());
 		mount_errno = errno;
